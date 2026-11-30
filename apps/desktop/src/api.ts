@@ -117,6 +117,7 @@ export type DependencyOverview = {
   manager: string;
   directory: string;
   inputs: string[];
+  recovery_lockfile: string | null;
   packages: { name: string; requirement: string; group: string }[];
   note: string;
 };

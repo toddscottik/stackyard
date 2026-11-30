@@ -16,6 +16,8 @@ pub struct DependencyOverview {
     pub manager: String,
     pub directory: String,
     pub inputs: Vec<String>,
+    #[serde(default)]
+    pub recovery_lockfile: Option<String>,
     pub packages: Vec<DeclaredDependency>,
     pub note: String,
 }
@@ -119,25 +121,28 @@ pub fn dependency_overview(
         manager: manager.as_str().to_string(),
         directory: directory.display().to_string(),
         inputs,
+        recovery_lockfile: crate::deps::recovery_lockfile(manager, &directory)
+            .ok()
+            .flatten()
+            .map(str::to_string),
         packages,
         note,
     })
 }
 
 fn input_files(manager: ManagerKind, dir: &Path) -> (InputFiles, InputFiles) {
-    let (manifests, locks): (&[&str], &[&str]) = match manager {
-        ManagerKind::Npm => (
-            &["package.json"],
-            &["package-lock.json", "npm-shrinkwrap.json"],
-        ),
-        ManagerKind::Pnpm => (&["package.json"], &["pnpm-lock.yaml"]),
-        ManagerKind::Composer => (&["composer.json"], &["composer.lock"]),
-        ManagerKind::Pip => (&["requirements.txt"], &[]),
-        ManagerKind::Uv => (&["pyproject.toml"], &["uv.lock"]),
+    let manifests: &[&str] = match manager {
+        ManagerKind::Npm | ManagerKind::Pnpm => &["package.json"],
+        ManagerKind::Composer => &["composer.json"],
+        ManagerKind::Pip => &["requirements.txt"],
+        ManagerKind::Uv => &["pyproject.toml"],
     };
     (
         manifests.iter().map(|n| (*n, dir.join(n))).collect(),
-        locks.iter().map(|n| (*n, dir.join(n))).collect(),
+        crate::deps::lockfile_names(manager)
+            .iter()
+            .map(|n| (*n, dir.join(n)))
+            .collect(),
     )
 }
 

@@ -24,6 +24,8 @@ The app provides Install dependencies, Add package, Remove package, Update selec
 
 Registry credentials belong to existing supported tool configuration or OS-protected storage and must be redacted in output. Package installation can execute project/package build scripts: display the command and target environment, respect the tool's policy, and never run it elevated. Failed dependency installation may leave a partial node_modules/virtual environment; report this state and offer reinstall/recreation from recorded inputs. Do not promise a generic atomic rollback of package-manager side effects.
 
+Open **Dependency recovery** in the Dependencies tab to review and run recovery for the selected scope. The CLI's `deps recover` command uses the same engine path. npm, pnpm, uv, and Composer require their existing lockfile. For pip, use **Install dependencies** to reapply `requirements.txt`. Recovery can rerun scripts, and effects from previous runs can persist. [Verified recovery commands](evidence/S13-DEPENDENCY-RECOVERY.md)
+
 ## PHP extension provider
 
 Represent an extension artifact separately from its activation profile. Bundled extensions may only need enabling; downloaded extensions require verification and dependency checks. Store managed artifacts in versioned directories and generate per-project ini fragments rather than modifying a shared runtime installation for every project.

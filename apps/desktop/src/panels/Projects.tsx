@@ -290,6 +290,7 @@ function Dependencies({ project, packages, enabled, onProject, activity, onActiv
   const task = activity.dependencyEntry(project.id);
   const running = task?.state === "running";
   const needsFullOutput = task && !running && task.message.startsWith("…") && task.output === undefined;
+  const recoveringFrom = overview.error ? undefined : overview.value?.recovery_lockfile;
   useEffect(() => {
     if (enabled && task && needsFullOutput && !task.loadingOutput && !task.error) {
       void activity.loadOutput(task.id);
@@ -367,6 +368,20 @@ function Dependencies({ project, packages, enabled, onProject, activity, onActiv
           }))}>{label}</button>)}
         <button type="button" className="btn ghost" onClick={onActivity}>View activity</button>
       </div>
+      {overview.value && <details key={overview.value.directory} className="block">
+        <summary>Dependency recovery</summary>
+        {recoveringFrom ? <>
+          <p className="hint">Recover with <span className="mono">{recoveringFrom}</span> using {overview.value.manager}.</p>
+          <p className="path mono">{overview.value.directory}</p>
+          <p className="hint">The manager may replace installed packages and run project scripts. Previous script effects can persist.</p>
+          <button type="button" className="btn" disabled={!enabled || busy || states.dependency?.pending}
+            onClick={() => void run("dependency", () => activity.startDependency({
+              projectId: project.id, action: "recover", packageName: "", scope: targetDirectory, scopeId: scope?.id,
+            }))}>Recover from lockfile</button>
+        </> : <p className="hint">{overview.value.manager === "pip"
+          ? "Use Install dependencies to reapply requirements.txt. pip may resolve new versions from those requirements."
+          : "Restore the selected manager’s lockfile to recover dependencies."}</p>}
+      </details>}
       {busy && !task && <p role="status" className="hint">Starting dependency operation…</p>}
       {running && activity.error && <p className="action-error" role="alert">Could not refresh activity.{" "}
         <button type="button" className="btn" onClick={activity.refresh}>Refresh status</button>

@@ -10,6 +10,7 @@ use crate::project::{self, npm_launch};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DepAction {
     Install,
+    Recover,
     Add,
     Remove,
     Update,
@@ -164,6 +165,22 @@ pub fn plan_dependency_with(
         ));
     }
     let mut note = String::new();
+    if action == DepAction::Recover {
+        let lockfile = recovery_lockfile(manager, &scope_dir)?.ok_or_else(|| {
+            Error::InvalidMessage(if manager == ManagerKind::Pip {
+                "pip uses requirements.txt here. Use Install dependencies to reapply it.".into()
+            } else {
+                format!(
+                    "Restore the {} lockfile in {} before recovering dependencies",
+                    manager.as_str(),
+                    scope_dir.display()
+                )
+            })
+        })?;
+        note = format!(
+            "Recovered dependencies using {lockfile}. Effects from package scripts can persist."
+        );
+    }
     let commands = match manager {
         ManagerKind::Npm => {
             let node = toolchain.node.ok_or_else(|| {
@@ -206,7 +223,7 @@ pub fn plan_dependency_with(
                 action,
                 DepAction::Add | DepAction::Remove | DepAction::Update
             ) {
-                note = "pip changed the virtual environment; requirements files were not rewritten"
+                note = "pip manages installed packages in the virtual environment. Edit requirements.txt to save the intended dependencies."
                     .to_string();
             }
             pip_commands(python, action, package, &scope_dir)?
@@ -253,6 +270,36 @@ pub fn plan_dependency_with(
         commands,
         note,
     })
+}
+
+pub(crate) fn lockfile_names(manager: ManagerKind) -> &'static [&'static str] {
+    match manager {
+        ManagerKind::Npm => &["npm-shrinkwrap.json", "package-lock.json"],
+        ManagerKind::Pnpm => &["pnpm-lock.yaml"],
+        ManagerKind::Composer => &["composer.lock"],
+        ManagerKind::Uv => &["uv.lock"],
+        ManagerKind::Pip => &[],
+    }
+}
+
+pub(crate) fn recovery_lockfile(manager: ManagerKind, dir: &Path) -> Result<Option<&'static str>> {
+    for &name in lockfile_names(manager) {
+        let path = dir.join(name);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() && !crate::create::is_redirect(&meta) => {
+                return Ok(Some(name))
+            }
+            Ok(_) => {
+                return Err(Error::InvalidMessage(format!(
+                    "Recovery needs a regular lockfile at {}",
+                    path.display()
+                )))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(Error::io("inspect recovery lockfile", error)),
+        }
+    }
+    Ok(None)
 }
 
 pub fn scope_dir(root: &Path, scope: &str) -> Result<PathBuf> {
@@ -353,7 +400,7 @@ fn composer_commands(
     args.extend(["--no-interaction".to_string(), "--no-ansi".to_string()]);
     let base = args.clone();
     match action {
-        DepAction::Install => args.push("install".to_string()),
+        DepAction::Install | DepAction::Recover => args.push("install".to_string()),
         DepAction::Add => args.extend(["require".to_string(), package.unwrap().to_string()]),
         DepAction::Remove => args.extend(["remove".to_string(), package.unwrap().to_string()]),
         DepAction::Update => args.extend(["update".to_string(), package.unwrap().to_string()]),
@@ -366,6 +413,32 @@ fn composer_commands(
         env_remove: vec!["COMPOSER_VENDOR_DIR".into(), "COMPOSER_BIN_DIR".into()],
         working_directory: dir.to_path_buf(),
     }];
+    if action == DepAction::Recover {
+        let manifest = fs::File::open(dir.join("composer.json"))
+            .map_err(|error| Error::io("open composer.json", error))?;
+        let manifest: Value =
+            serde_json::from_reader(manifest).map_err(|error| Error::InvalidManifest {
+                detail: format!("invalid composer.json: {error}"),
+            })?;
+        if manifest.pointer("/config/lock").and_then(Value::as_bool) == Some(false) {
+            return Err(Error::InvalidManifest {
+                detail: "Composer recovery requires config.lock to be enabled".into(),
+            });
+        }
+        let mut check = commands[0].clone();
+        check.args = base.clone();
+        check.args.extend(
+            [
+                "--no-plugins",
+                "--no-scripts",
+                "validate",
+                "--check-lock",
+                "--no-check-publish",
+            ]
+            .map(str::to_string),
+        );
+        commands.insert(0, check);
+    }
     if action != DepAction::List {
         let mut args = base;
         args.push("check-platform-reqs".to_string());
@@ -543,6 +616,8 @@ fn node_commands(
     scope_dir: &Path,
 ) -> Result<Vec<PlannedCommand>> {
     let mut tail = match action {
+        DepAction::Recover if manager == ManagerKind::Npm => vec!["ci".to_string()],
+        DepAction::Recover => vec!["install".to_string(), "--frozen-lockfile".to_string()],
         DepAction::Install if manager == ManagerKind::Npm && has_npm_lock(scope_dir) => {
             vec!["ci".to_string()]
         }
@@ -612,6 +687,11 @@ fn pip_commands(
             package.unwrap().to_string(),
         ]),
         DepAction::List => args.push("list".to_string()),
+        DepAction::Recover => {
+            return Err(Error::InvalidMessage(
+                "pip recovery requires an install from requirements.txt".into(),
+            ))
+        }
     }
     let env = vec![
         ("PIP_DISABLE_PIP_VERSION_CHECK".to_string(), "1".to_string()),
@@ -639,6 +719,7 @@ fn uv_commands(
     let program = uv.to_path_buf();
     let commands = match action {
         DepAction::Install => vec![vec!["sync".to_string()]],
+        DepAction::Recover => vec![vec!["sync".to_string(), "--locked".to_string()]],
         DepAction::Add => vec![vec!["add".to_string(), package.unwrap().to_string()]],
         DepAction::Remove => vec![vec!["remove".to_string(), package.unwrap().to_string()]],
         DepAction::Update => vec![
@@ -724,6 +805,28 @@ runtime = "node"
 command = ["node", "server.js"]
 "#
         )
+    }
+
+    #[test]
+    fn recovery_needs_a_regular_lockfile_for_the_selected_manager() {
+        let root = write_project(&node_manifest("npm"), &[("pnpm-lock.yaml", "{}")]);
+        assert_eq!(recovery_lockfile(ManagerKind::Npm, &root).unwrap(), None);
+        fs::write(root.join("package-lock.json"), "{}").unwrap();
+        assert_eq!(
+            recovery_lockfile(ManagerKind::Npm, &root).unwrap(),
+            Some("package-lock.json")
+        );
+        fs::create_dir(root.join("npm-shrinkwrap.json")).unwrap();
+        assert!(recovery_lockfile(ManagerKind::Npm, &root).is_err());
+        fs::remove_dir(root.join("npm-shrinkwrap.json")).unwrap();
+        fs::write(root.join("npm-shrinkwrap.json"), "{}").unwrap();
+        assert_eq!(
+            recovery_lockfile(ManagerKind::Npm, &root).unwrap(),
+            Some("npm-shrinkwrap.json")
+        );
+        fs::write(root.join("requirements.txt"), "example==1.0").unwrap();
+        assert_eq!(recovery_lockfile(ManagerKind::Pip, &root).unwrap(), None);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

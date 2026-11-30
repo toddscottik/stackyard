@@ -712,6 +712,7 @@ pub async fn start_dependency(
 ) -> Result<TaskView, String> {
     let command = match action.as_str() {
         "install" => Command::DepInstall { project_id, scope },
+        "recover" => Command::DepRecover { project_id, scope },
         "add" => Command::DepAdd {
             project_id,
             package,
@@ -728,11 +729,7 @@ pub async fn start_dependency(
             scope,
         },
         "list" => Command::DepList { project_id, scope },
-        other => {
-            return Err(format!(
-                "dependency action {other:?} is not install, add, remove, update, or list"
-            ))
-        }
+        other => return Err(format!("unknown dependency action {other:?}")),
     };
     task(call(command).await?)
 }

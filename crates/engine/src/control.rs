@@ -91,39 +91,6 @@ pub fn start_exec(
     })
 }
 
-pub fn start_recovery(
-    tasks: &Arc<TaskBoard>,
-    data_dir: &Path,
-    project_id: &str,
-    scope: &str,
-) -> Result<Outcome> {
-    let data_dir = data_dir.to_path_buf();
-    let project_id = project_id.to_string();
-    let scope = scope.to_string();
-    let label = format!(
-        "recover dependencies {project_id} from the lockfile; this does not roll back package scripts"
-    );
-    let owner = project_id.clone();
-    let task_board = Arc::clone(tasks);
-    spawn_task(tasks, &owner, label, move |cancel, operation| {
-        let message = run_dependency(
-            &data_dir,
-            &project_id,
-            DepRequest {
-                action: DepAction::Install,
-                package: None,
-                scope: &scope,
-                scope_id: None,
-            },
-            &cancel,
-            &|message| task_board.progress(operation, message),
-        )?;
-        Ok(format!(
-            "recovered dependencies from the recorded lockfile. Package scripts were not rolled back. {message}"
-        ))
-    })
-}
-
 pub fn start_dependency(
     tasks: &Arc<TaskBoard>,
     data_dir: &Path,
@@ -430,17 +397,23 @@ fn run_dependency(
     let _ = std::fs::remove_file(&preparation_log);
     let plan = plan_result?;
     let before = manifest_fingerprint(&plan.scope_dir);
-    let version = match resolved.manager {
+    let tool_version = match resolved.manager {
         stackyard_core::ManagerKind::Pnpm => pnpm.as_ref().map(|record| record.version.as_str()),
         stackyard_core::ManagerKind::Uv => uv.as_ref().map(|record| record.version.as_str()),
         stackyard_core::ManagerKind::Composer => {
             composer.as_ref().map(|record| record.version.as_str())
         }
-        stackyard_core::ManagerKind::Npm | stackyard_core::ManagerKind::Pip => {
-            Some(runtime.version.as_str())
-        }
-    }
-    .unwrap_or("unknown");
+        stackyard_core::ManagerKind::Npm | stackyard_core::ManagerKind::Pip => None,
+    };
+    let versions = match tool_version {
+        Some(version) => format!(
+            "runtime: {} {}\ntool: {} {version}",
+            runtime.name,
+            runtime.version,
+            plan.manager.as_str()
+        ),
+        None => format!("runtime: {} {}", runtime.name, runtime.version),
+    };
     let mut output_start = log_start;
     for command in &plan.commands {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
@@ -501,13 +474,19 @@ fn run_dependency(
         )?;
         if !status.success() {
             let tail = log_since(&log_path, output_start, 4_000);
-            let partial = plan.scope_dir.join("node_modules").exists()
-                || venv.is_dir()
+            let installed_files = plan.scope_dir.join("node_modules").exists()
+                || env_dir.is_dir()
                 || plan.scope_dir.join("vendor").is_dir();
+            let warning = if installed_files {
+                " Dependency installation may be partial."
+            } else {
+                ""
+            };
             return Err(Error::OperationFailed(format!(
-                "{} {} failed ({status}). manifest changes may be partial: {partial}\n{tail}",
+                "{} {} failed ({status}).{warning}\n{}\n{tail}",
                 plan.manager.as_str(),
-                action_name(action)
+                action_name(action),
+                dependency_file_result(&before, &manifest_fingerprint(&plan.scope_dir))
             )));
         }
     }
@@ -519,12 +498,20 @@ fn run_dependency(
         tail
     };
     Ok(format!(
-        "manager: {}\ntool: {version}\nscope: {}\nmanifest_changed: {}\n{}\n{tail}",
+        "manager: {}\n{versions}\nscope: {}\n{}\n{}\n{tail}",
         plan.manager.as_str(),
         plan.scope_dir.display(),
-        before != after,
+        dependency_file_result(&before, &after),
         plan.note
     ))
+}
+
+fn dependency_file_result(before: &str, after: &str) -> &'static str {
+    if before == after {
+        "No changes detected in dependency manifests or lockfiles."
+    } else {
+        "Dependency manifests or lockfiles changed."
+    }
 }
 
 fn installed_list_is_empty(manager: stackyard_core::ManagerKind, output: &str) -> bool {
@@ -718,40 +705,6 @@ pub fn start_dependency_scoped(
     )
 }
 
-pub fn start_recovery_scoped(
-    tasks: &Arc<TaskBoard>,
-    data_dir: &Path,
-    project_id: &str,
-    scope_id: &str,
-) -> Result<Outcome> {
-    let data = data_dir.to_path_buf();
-    let project = project_id.to_string();
-    let scope = scope_id.to_string();
-    let task_board = Arc::clone(tasks);
-    spawn_task(
-        tasks,
-        project_id,
-        format!("recover dependencies {project}/{scope} from the lockfile"),
-        move |cancel, operation| {
-            let message = run_dependency(
-                &data,
-                &project,
-                DepRequest {
-                    action: DepAction::Install,
-                    package: None,
-                    scope: ".",
-                    scope_id: Some(&scope),
-                },
-                &cancel,
-                &|message| task_board.progress(operation, message),
-            )?;
-            Ok(format!(
-                "recovered dependencies from the recorded lockfile. Package scripts were not rolled back. {message}"
-            ))
-        },
-    )
-}
-
 fn log_since(path: &Path, offset: u64, max_bytes: usize) -> String {
     let Ok(mut file) = std::fs::File::open(path) else {
         return String::new();
@@ -776,6 +729,7 @@ fn log_since(path: &Path, offset: u64, max_bytes: usize) -> String {
 fn action_name(action: DepAction) -> &'static str {
     match action {
         DepAction::Install => "install",
+        DepAction::Recover => "recover",
         DepAction::Add => "add",
         DepAction::Remove => "remove",
         DepAction::Update => "update",

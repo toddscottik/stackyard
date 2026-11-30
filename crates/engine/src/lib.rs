@@ -331,7 +331,7 @@ async fn dispatch(
             notices: record_external_version(data_dir, package_id, observed_version)?,
         }),
         Command::DepRecover { project_id, scope } => {
-            control::start_recovery(tasks, data_dir, project_id, scope)
+            control::start_dependency(tasks, data_dir, project_id, DepAction::Recover, None, scope)
         }
         Command::RemovePackage { package_id } => {
             remove_package(data_dir, package_id)?;
@@ -467,7 +467,14 @@ async fn dispatch(
         Command::DepRecoverScoped {
             project_id,
             scope_id,
-        } => control::start_recovery_scoped(tasks, data_dir, project_id, scope_id),
+        } => control::start_dependency_scoped(
+            tasks,
+            data_dir,
+            project_id,
+            DepAction::Recover,
+            None,
+            scope_id,
+        ),
         Command::PhpStatusScoped {
             project_id,
             scope_id,
