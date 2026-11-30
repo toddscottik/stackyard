@@ -5,6 +5,7 @@ import { useAction } from "../useAction";
 import { useResource } from "../useResource";
 import type { ActivityController } from "./Activity";
 import { Logs } from "./Logs";
+import { PhpStack } from "./PhpStack";
 import { ProjectConfiguration, ProjectImport } from "./ProjectConfiguration";
 import "./project-configuration.css";
 
@@ -147,7 +148,7 @@ ready_path = "/"
 service = "web"
 host = "site.localhost"`;
 
-const tabs = ["Overview", "Dependencies", "Logs", "Site", "Configuration"] as const;
+const tabs = ["Overview", "Dependencies", "Stack", "Logs", "Site", "Configuration"] as const;
 type Tab = typeof tabs[number];
 
 function Workspace({ project, packages, front, enabled, visible, onFront, onProject, refreshProjects,
@@ -157,17 +158,20 @@ function Workspace({ project, packages, front, enabled, visible, onFront, onProj
   onLifecycle: (invoke: (id: string) => Promise<Project>) => Promise<boolean>;
 }) {
   const tabKey = `project-tab.${project.id}`;
-  const [tab, setTab] = useState<Tab>(() => tabs.find((item) => item === recalled(tabKey)) ?? "Overview");
+  const [requestedTab, setTab] = useState<Tab>(() => tabs.find((item) => item === recalled(tabKey)) ?? "Overview");
+  const hasPhp = project.scopes.some((scope) => scope.runtime === "php");
+  const visibleTabs = hasPhp ? tabs : tabs.filter((item) => item !== "Stack");
+  const tab = requestedTab === "Stack" && !hasPhp ? "Overview" : requestedTab;
   const tabRefs = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
   function select(next: Tab) {
     setTab(next);
     remember(tabKey, next);
   }
   function onTabKey(event: KeyboardEvent, index: number) {
-    const next = event.key === "Home" ? tabs[0]
-      : event.key === "End" ? tabs[tabs.length - 1]
-      : event.key === "ArrowRight" ? tabs[(index + 1) % tabs.length]
-      : event.key === "ArrowLeft" ? tabs[(index + tabs.length - 1) % tabs.length] : undefined;
+    const next = event.key === "Home" ? visibleTabs[0]
+      : event.key === "End" ? visibleTabs[visibleTabs.length - 1]
+      : event.key === "ArrowRight" ? visibleTabs[(index + 1) % visibleTabs.length]
+      : event.key === "ArrowLeft" ? visibleTabs[(index + visibleTabs.length - 1) % visibleTabs.length] : undefined;
     if (!next) return;
     event.preventDefault();
     select(next);
@@ -189,17 +193,19 @@ function Workspace({ project, packages, front, enabled, visible, onFront, onProj
       </div>
       {lifecycle?.error ? <p role="alert" className="action-error">{lifecycle.error}</p> : null}
       <div className="workspace-tabs" role="tablist" aria-label="Project workspace">
-        {tabs.map((item, index) => <button key={item} id={`tab-${item}`} type="button" role="tab" aria-selected={tab === item}
+        {visibleTabs.map((item, index) => <button key={item} id={`tab-${item}`} type="button" role="tab" aria-selected={tab === item}
           aria-controls={`workspace-${item}`} tabIndex={tab === item ? 0 : -1}
           ref={(element) => { tabRefs.current[item] = element; }}
           onClick={() => select(item)} onKeyDown={(event) => onTabKey(event, index)}>{item}</button>)}
       </div>
-      {tabs.map((item) => (
+      {visibleTabs.map((item) => (
         <div key={item} id={`workspace-${item}`} role="tabpanel" aria-labelledby={`tab-${item}`} hidden={tab !== item}>
           {tab === item && item === "Overview" ? <Overview project={project} packages={packages}
             enabled={enabled} refreshProjects={refreshProjects} /> : null}
           {tab === item && item === "Dependencies" ? <Dependencies project={project} packages={packages}
             enabled={enabled && visible} onProject={onProject} activity={activity} onActivity={onActivity} /> : null}
+          {tab === item && item === "Stack" ? <PhpStack project={project} enabled={enabled && visible}
+            activity={activity} onActivity={onActivity} refreshProjects={refreshProjects} /> : null}
           {tab === item && item === "Logs" ? <Logs projectId={project.id} services={project.services} enabled={enabled && visible} /> : null}
           {tab === item && item === "Site" ? <Site projectId={project.id} front={front} enabled={enabled} onFront={onFront} /> : null}
           {tab === item && item === "Configuration" ? <ProjectConfiguration project={project} enabled={enabled}

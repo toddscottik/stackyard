@@ -404,7 +404,16 @@ async fn profiles_restart_only_live_php_and_recover_previous_on_failure() {
         .is_none());
     assert!(http(port(&unprofiled_recovered, "web")).contains("openssl:off"));
     fs::remove_file(mixed_root.join("reject-openssl")).unwrap();
-    apply(&engine.dir, "mixed", &["openssl"]).await.unwrap();
+    let Outcome::Php { view } = apply(&engine.dir, "mixed", &["openssl"]).await.unwrap() else {
+        panic!("expected PHP rollout result");
+    };
+    assert_eq!(
+        view.restarted_workers
+            .iter()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>(),
+        ["cgi", "web"].into_iter().collect()
+    );
     let enabled = running(&engine.dir, "mixed").await;
     restarted(&unprofiled_recovered, &enabled);
     unchanged(&initial, &enabled, &["node", "python"]);

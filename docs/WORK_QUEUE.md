@@ -23,7 +23,7 @@ All workers may read existing documentation. Runtime caches and test data belong
 
 ## Remaining work - 6 November 2026
 
-Stages 13.1 and 13.2 passed their Windows component and dependency checks. Stage 13.3 PHP profiles is next. Earlier target checks remain pending. Detailed tasks, acceptance, ownership boundaries and handoffs are in DEVELOPMENT_PLAN.md.
+Stages 13.1 through 13.3 passed their Windows component, dependency and PHP Stack checks. Stage 13.4 update workflows and Memcached server controls are next. Earlier target checks remain pending. Detailed tasks, acceptance, ownership boundaries and handoffs are in DEVELOPMENT_PLAN.md.
 
 | ID | Status / owner | Bounded scope | Dependency |
 | --- | --- | --- | --- |
@@ -32,7 +32,7 @@ Stages 13.1 and 13.2 passed their Windows component and dependency checks. Stage
 | S10-DESKTOP | Done on Windows / coordinator | Tasks 10.1-10.4. Workspace, resources, activity and logs. | Native smoke and regression gates passed. Mac pending. See S10-DESKTOP.md. |
 | S11-CREATE | Done on Windows / coordinator; Mac pending | Versioned recipes, safe plan and apply, and four desktop starter flows | All four starter flows passed, including managed CPython download and FastAPI reload. See S11-CREATE.md. |
 | S12-IMPORT | Done on Windows / coordinator; Mac pending | Bounded detection and launch suggestions, configuration review and safe stopped-project forget | Native desktop and CLI flows passed. See S12-IMPORT.md. |
-| S13-COMPONENTS | Partial / coordinator | 13.1 and 13.2 verified on Windows. Execute 13.3 PHP profiles and 13.4 update workflows. | [Components](evidence/S13-COMPONENTS.md) and [dependency recovery](evidence/S13-DEPENDENCY-RECOVERY.md). macOS remains pending. |
+| S13-COMPONENTS | Partial / coordinator | 13.1 through 13.3 verified on Windows. Execute 13.4 update workflows and Memcached server controls. | [Components](evidence/S13-COMPONENTS.md), [dependency recovery](evidence/S13-DEPENDENCY-RECOVERY.md), and [PHP Stack](evidence/S13-PHP-STACK.md). macOS remains pending. |
 | S14-DATABASES | Waiting / unassigned | Complete project database workflows; execute tasks 14.1–14.4 and its acceptance checks | Stages 9–10 and 12; existing Stage 6 providers. |
 | S15-WEB | Waiting / unassigned | Complete sites, HTTPS and desktop settings; execute tasks 15.1–15.4 and its acceptance checks | Stages 9–10 and 12; 8A PHP integration and existing Stage 5. |
 | S16-USABILITY | Waiting / unassigned | Finish desktop usability and failure recovery; execute tasks 16.1–16.4 and its acceptance checks | Stages 10–15. |

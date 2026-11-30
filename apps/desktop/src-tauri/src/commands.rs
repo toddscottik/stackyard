@@ -1331,16 +1331,18 @@ pub async fn php_install_extension_scoped(
     project_id: String,
     scope_id: String,
     catalog_id: String,
-) -> Result<Outcome, String> {
-    call_within(
-        Command::PhpInstallExtensionScoped {
-            project_id,
-            scope_id,
-            catalog_id,
-        },
-        Duration::from_secs(45),
+) -> Result<OperationView, String> {
+    operation(
+        call_within(
+            Command::PhpInstallExtensionScoped {
+                project_id,
+                scope_id,
+                catalog_id,
+            },
+            Duration::from_secs(45),
+        )
+        .await?,
     )
-    .await
 }
 
 #[cfg(test)]

@@ -1,0 +1,218 @@
+import { useCallback, useEffect, useId, useState } from "react";
+import {
+  api, errorText,
+  type CatalogItem, type PhpExtensionArtifact, type PhpIdentity, type Project, type Scope,
+} from "../api";
+import { useResource } from "../useResource";
+import type { ActivityController } from "./Activity";
+import "./php-stack.css";
+
+type Props = {
+  project: Project;
+  enabled: boolean;
+  activity: ActivityController;
+  onActivity: () => void;
+  refreshProjects: () => void;
+};
+
+function abiDetails(abi: PhpIdentity) {
+  return [
+    `PHP ${abi.version}`, abi.target, abi.architecture,
+    abi.thread_safe ? "TS" : "NTS", abi.debug ? "debug" : "release", abi.compiler,
+    `API ${abi.api}`, `Zend API ${abi.zend_api}`, abi.extension_build, abi.zend_extension_build,
+  ].filter(Boolean).join(" · ");
+}
+
+export function PhpStack(props: Props) {
+  // A project switch must discard the previous project's scope and draft.
+  return <ProjectPhpStack key={props.project.id} {...props} />;
+}
+
+function ProjectPhpStack(props: Props) {
+  const [scopeId, setScopeId] = useState("");
+  const choiceId = useId();
+  const scopes = props.project.scopes.filter((scope) => scope.runtime === "php");
+  const scope = scopes.find((item) => item.id === scopeId) ?? scopes[0];
+  if (!scope) return null;
+  const selection = scope.selections.find((item) => item.role === "php")?.packageId;
+  return <section className="block" aria-label="PHP Stack">
+    <h3>PHP Stack</h3>
+    <div className="field">
+      <label htmlFor={choiceId}>PHP scope</label>
+      <select id={choiceId} className="input" value={scope.id} onChange={(event) => setScopeId(event.target.value)}>
+        {scopes.map((item) => <option key={item.id} value={item.id}>{item.id} · {item.directory || "."}</option>)}
+      </select>
+    </div>
+    <ScopedPhpStack key={JSON.stringify([scope.id, scope.directory, selection])} {...props} scope={scope} />
+  </section>;
+}
+
+function ScopedPhpStack({ project, scope, enabled, activity, onActivity, refreshProjects }: Props & { scope: Scope }) {
+  const load = useCallback(() => api.phpStatusScoped(project.id, scope.id), [project.id, scope.id]);
+  const resource = useResource(load, { enabled });
+  const [draft, setDraft] = useState<PhpExtensionArtifact[] | null>(null);
+  const [applying, setApplying] = useState(false);
+  const [installing, setInstalling] = useState<string | null>(null);
+  const [applyError, setApplyError] = useState("");
+  const [downloadError, setDownloadError] = useState("");
+  const [restarted, setRestarted] = useState<string[] | null>(null);
+  const status = resource.value;
+  const active = status?.profile?.extensions ?? [];
+  const activeIds = active.map(({ id }) => id);
+  const selected = draft ?? active;
+  const selectedIds = selected.map(({ id }) => id);
+  const inventory = status?.inventory ?? [];
+  const inventoryById = new Map(inventory.map((item) => [item.id, item]));
+  const stale = active.filter(({ id }) => !inventoryById.has(id));
+  const missingFromDraft = selected.filter(({ id }) => !inventoryById.has(id) && !activeIds.includes(id));
+  const invalid = selectedIds.some((id) => !inventoryById.has(id));
+  const dirty = selectedIds.length !== activeIds.length || selectedIds.some((id) => !activeIds.includes(id));
+  const busy = applying || installing !== null;
+  const disabled = !enabled || busy || resource.loading || Boolean(resource.error);
+
+  function toggle(item: PhpExtensionArtifact, checked: boolean) {
+    const name = item.name.toLowerCase();
+    setDraft(checked
+      ? [...selected.filter((candidate) => candidate.name.toLowerCase() !== name), item]
+      : selected.filter(({ id }) => id !== item.id));
+    setApplyError("");
+    setRestarted(null);
+  }
+
+  async function apply() {
+    setApplying(true);
+    setApplyError("");
+    setRestarted(null);
+    try {
+      const applied = await api.phpApplyProfileScoped(project.id, scope.id, selectedIds);
+      resource.update(() => applied);
+      setDraft(null);
+      setRestarted(applied.restarted_workers ?? []);
+    } catch (error) {
+      setApplyError(errorText(error));
+      resource.refresh();
+    } finally {
+      setApplying(false);
+      refreshProjects();
+    }
+  }
+
+  async function download(item: CatalogItem) {
+    setInstalling(item.id);
+    setDownloadError("");
+    try {
+      await activity.startPhpExtension(project.id, scope.id, item);
+    } catch (error) {
+      setDownloadError(errorText(error));
+    } finally {
+      setInstalling(null);
+      resource.refresh();
+    }
+  }
+
+  const available = status?.available.filter((item) => !inventoryById.has(`downloaded-${item.package.sha256}`)) ?? [];
+  const incompatible = status?.incompatible ?? [];
+  const completedDownload = activity.entries.find((entry) => entry.state === "succeeded"
+    && available.some((item) => item.package.id === entry.operation?.catalogId))?.id;
+  useEffect(() => {
+    if (enabled && !busy && completedDownload) resource.refresh();
+  }, [enabled, busy, completedDownload, resource.refresh]);
+  return <>
+    {!enabled && <p className="hint" role="status">Connect to the engine to manage PHP extensions.</p>}
+    {resource.loading && <p className="hint" role="status">{status ? "Refreshing PHP extensions…" : "Inspecting the selected PHP runtime…"}</p>}
+    {resource.error && <p className="action-error" role="alert">{resource.error}{" "}
+      <button type="button" className="btn" disabled={!enabled || resource.loading || busy} onClick={resource.refresh}>Retry</button>
+    </p>}
+    {status && <>
+      <section className="block" aria-label="PHP runtime">
+        <h3>PHP runtime</h3>
+        <p className="hint"><span className="mono">{abiDetails(status.identity)}</span></p>
+        {status.limitations && <p className="hint">{status.limitations}</p>}
+        {!resource.error && <button type="button" className="btn ghost" disabled={disabled} onClick={resource.refresh}>Refresh extensions</button>}
+      </section>
+      <section className="block" aria-label="Extension profile">
+        <h3>Extension profile</h3>
+        <p className="hint">{status.profile
+          ? <>Saved revision <span className="mono">{status.profile.revision}</span> · {active.length} selected</>
+          : "No saved extension profile for this scope."}</p>
+        {stale.length > 0 && <p className="hint">Some saved extensions are missing from the installed inventory. Clear them or select an installed replacement before applying.</p>}
+        {inventory.length + stale.length + missingFromDraft.length === 0 && <p className="empty">No installed extensions are available for this PHP runtime.</p>}
+        {dirty && <p className="hint">{selectedIds.length} selected for the candidate profile. Applying probes the selected extensions. Running PHP services in this scope may restart.</p>}
+        {dirty && invalid && <p className="hint">Clear unavailable extensions before applying.</p>}
+        <div className="row">
+          <button type="button" className="btn primary" disabled={disabled || !dirty || invalid} onClick={() => void apply()}>
+            {applying ? "Applying profile…" : "Apply profile"}
+          </button>
+          <button type="button" className="btn ghost" disabled={busy || draft === null} onClick={() => {
+            setDraft(null);
+            setApplyError("");
+          }}>Discard changes</button>
+        </div>
+        {restarted && <p className="hint" role="status">{restarted.length
+          ? `Profile applied. Restarted PHP workers: ${restarted.join(", ")}.`
+          : "Profile applied. No PHP workers restarted."}</p>}
+        {applyError && <p className="action-error" role="alert">{applyError}</p>}
+        {inventory.length + stale.length + missingFromDraft.length > 0 && <ul className="php-extension-list php-extension-inventory" aria-label="Extension inventory" tabIndex={0}>
+          {[...inventory, ...stale, ...missingFromDraft].map((item) => {
+            const missing = !inventoryById.has(item.id);
+            const checked = selectedIds.includes(item.id);
+            const saved = activeIds.includes(item.id);
+            const label = missing ? "Unavailable" : saved ? "Enabled" : "Installed · inactive";
+            return <li key={item.id} className="php-extension-row">
+              <div>
+                <label className="php-extension-choice">
+                  <input type="checkbox" checked={checked} disabled={disabled || (missing && !checked)}
+                    onChange={(event) => toggle(item, event.target.checked)} />
+                  <span>{item.name} <span className="meta">{item.version}</span></span>
+                </label>
+                <div className="hint php-extension-detail">
+                  {item.kind === "zend_extension" ? "Zend extension" : "PHP extension"} · <span className="mono">{item.library}</span>
+                  {item.dependencies.length > 0 && <div>Native libraries · {item.dependencies.join(", ")}</div>}
+                  {missing && <div>Saved with <span className="mono">{abiDetails(item.abi)}</span></div>}
+                </div>
+              </div>
+              <span className={missing ? "pill warn" : saved ? "pill pos" : "pill"}>{label}</span>
+            </li>;
+          })}
+        </ul>}
+      </section>
+      <section className="block" aria-label="Extension downloads">
+        <h3>Extension downloads</h3>
+        {downloadError && <p className="action-error" role="alert">{downloadError}</p>}
+        {available.length === 0 && <p className="empty">No additional compatible downloads in the catalog.</p>}
+        <ul className="php-extension-list">
+          {available.map((item) => {
+            const pending = activity.installing(item.package.id) || installing === item.package.id;
+            const task = activity.entries.find((entry) => entry.operation?.catalogId === item.package.id && entry.state === "running");
+            return <li key={item.package.id} className="php-extension-row">
+              <div>
+                <strong>{item.name}</strong> <span className="meta">{item.package.version}</span>
+                <div className="hint php-extension-detail">{item.kind === "zend_extension" ? "Zend extension" : "PHP extension"} · <span className="mono">{item.library}</span></div>
+              </div>
+              <div className="row">
+                <button type="button" className="btn" disabled={disabled || pending} aria-label={`Download ${item.name} ${item.package.version}`}
+                  onClick={() => void download(item.package)}>{pending ? "Downloading…" : "Download"}</button>
+                {task && <button type="button" className="btn ghost" disabled={!enabled || task.cancelling}
+                  onClick={() => void activity.cancel(task.id)}>{task.cancelling ? "Cancelling…" : "Cancel"}</button>}
+              </div>
+            </li>;
+          })}
+        </ul>
+        {incompatible.length > 0 && <details className="block">
+          <summary>Incompatible downloads ({incompatible.length})</summary>
+          <ul className="php-extension-list">
+            {incompatible.map((item) => <li key={item.package.id} className="php-extension-row">
+              <div>
+                <strong>{item.name}</strong> <span className="meta">{item.package.version}</span>
+                <div className="hint php-extension-detail">Requires <span className="mono">{abiDetails(item.abi)}</span></div>
+                <div className="hint php-extension-detail">Selected runtime <span className="mono">{abiDetails(status.identity)}</span></div>
+              </div>
+              <span className="pill warn">ABI mismatch</span>
+            </li>)}
+          </ul>
+        </details>}
+        {(available.length > 0 || installing !== null) && <button type="button" className="btn ghost" onClick={onActivity}>View activity</button>}
+      </section>
+    </>}
+  </>;
+}

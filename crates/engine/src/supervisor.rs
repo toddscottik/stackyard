@@ -218,7 +218,11 @@ impl Supervisor {
 
     /// Validate/promote a candidate before disturbing a worker. Only PHP
     /// workers live at entry are restarted, on their existing observed ports.
-    pub fn reconfigure_php<T, F>(self: &Arc<Self>, project_id: &str, apply: F) -> Result<T>
+    pub fn reconfigure_php<T, F>(
+        self: &Arc<Self>,
+        project_id: &str,
+        apply: F,
+    ) -> Result<(T, Vec<String>)>
     where
         F: FnOnce() -> Result<T>,
     {
@@ -246,7 +250,7 @@ impl Supervisor {
         project_id: &str,
         scope_id: &str,
         apply: F,
-    ) -> Result<T>
+    ) -> Result<(T, Vec<String>)>
     where
         F: FnOnce() -> Result<T>,
     {
@@ -271,7 +275,7 @@ impl Supervisor {
         scope_id: Option<&str>,
         profile_key: &str,
         apply: F,
-    ) -> Result<T>
+    ) -> Result<(T, Vec<String>)>
     where
         F: FnOnce() -> Result<T>,
     {
@@ -352,7 +356,7 @@ impl Supervisor {
             }
         };
         if workers.is_empty() {
-            return Ok(result);
+            return Ok((result, Vec::new()));
         }
         let rollout = self
             .stop_php_workers(&project, &workers)
@@ -380,7 +384,10 @@ impl Supervisor {
                 "PHP profile rollout failed: {error}; {outcome}"
             )));
         }
-        Ok(result)
+        Ok((
+            result,
+            workers.into_iter().map(|worker| worker.id).collect(),
+        ))
     }
 
     fn operation(&self, project_id: &str) -> Result<ProjectOperation<'_>> {

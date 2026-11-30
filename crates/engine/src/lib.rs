@@ -247,13 +247,17 @@ async fn dispatch(
         Command::PhpApplyProfile {
             project_id,
             extensions,
-        } => Ok(Outcome::Php {
-            view: Box::new(supervisor.reconfigure_php(project_id, || {
+        } => {
+            let (mut view, restarted_workers) = supervisor.reconfigure_php(project_id, || {
                 stackyard_core::php_project::apply_project_php_profile(
                     data_dir, project_id, extensions,
                 )
-            })?),
-        }),
+            })?;
+            view.restarted_workers = restarted_workers;
+            Ok(Outcome::Php {
+                view: Box::new(view),
+            })
+        }
         Command::PhpInstallExtension {
             project_id,
             catalog_id,
@@ -489,16 +493,21 @@ async fn dispatch(
             project_id,
             scope_id,
             extensions,
-        } => Ok(Outcome::Php {
-            view: Box::new(supervisor.reconfigure_php_scope(project_id, scope_id, || {
-                stackyard_core::php_project::apply_scope_php_profile(
-                    data_dir,
-                    project_id,
-                    Some(scope_id),
-                    extensions,
-                )
-            })?),
-        }),
+        } => {
+            let (mut view, restarted_workers) =
+                supervisor.reconfigure_php_scope(project_id, scope_id, || {
+                    stackyard_core::php_project::apply_scope_php_profile(
+                        data_dir,
+                        project_id,
+                        Some(scope_id),
+                        extensions,
+                    )
+                })?;
+            view.restarted_workers = restarted_workers;
+            Ok(Outcome::Php {
+                view: Box::new(view),
+            })
+        }
         Command::PhpInstallExtensionScoped {
             project_id,
             scope_id,

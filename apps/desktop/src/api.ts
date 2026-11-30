@@ -183,9 +183,25 @@ export function errorText(err: unknown): string {
 }
 
 // Preview shares the protocol's snake_case DTOs verbatim; view adapters use camelCase.
+export type PhpIdentity = {
+  version: string; target: string; architecture: string; thread_safe: boolean; compiler: string;
+  api: string; zend_api: string; debug: boolean; extension_build: string; zend_extension_build: string;
+};
+export type PhpExtensionArtifact = {
+  id: string; name: string; version: string; kind: "extension" | "zend_extension";
+  root: string; library: string; abi: PhpIdentity; dependencies: string[];
+};
+export type PhpExtensionDownload = Pick<PhpExtensionArtifact, "name" | "kind" | "abi" | "library" | "dependencies"> & {
+  package: CatalogItem & { sha256: string };
+};
 export type PhpProject = {
-  identity: { version: string; target: string; architecture: string; thread_safe: boolean; compiler: string; api: string; zend_api: string; debug: boolean; extension_build: string; zend_extension_build: string };
-  profile: unknown | null; inventory: unknown[]; available: unknown[]; limitations: string;
+  identity: PhpIdentity;
+  profile: { revision: string; extensions: PhpExtensionArtifact[] } | null;
+  inventory: PhpExtensionArtifact[];
+  available: PhpExtensionDownload[];
+  incompatible: PhpExtensionDownload[];
+  restarted_workers: string[];
+  limitations: string;
 };
 export type Diagnostic = { code: string; severity: "error" | "info"; field: string; scope_id?: string; service_id?: string; message: string };
 export type Readiness = { kind: "http"; path: string; statuses: number[]; timeout_secs: number } | { kind: "tcp"; timeout_secs: number } | { kind: "process"; grace_ms: number };
@@ -229,7 +245,7 @@ export const api = {
     invoke<DependencyOverview>("dependency_overview", { projectId, scope, scopeId: scopeId ?? null }),
   phpStatusScoped: (projectId: string, scopeId: string) => invoke<PhpProject>("php_status_scoped", { projectId, scopeId }),
   phpApplyProfileScoped: (projectId: string, scopeId: string, extensions: string[]) => invoke<PhpProject>("php_apply_profile_scoped", { projectId, scopeId, extensions }),
-  phpInstallExtensionScoped: (projectId: string, scopeId: string, catalogId: string) => invoke<unknown>("php_install_extension_scoped", { projectId, scopeId, catalogId }),
+  phpInstallExtensionScoped: (projectId: string, scopeId: string, catalogId: string) => invoke<Operation>("php_install_extension_scoped", { projectId, scopeId, catalogId }),
   status: () => invoke<Status>("engine_status"),
   probeStatus: () => invoke<Status>("probe_engine"),
   activity: () => invoke<{ operations: Operation[]; tasks: Task[] }>("list_activity"),

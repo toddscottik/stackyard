@@ -9,8 +9,9 @@ type DependencyInput = {
   scopeId?: string;
 };
 
+type PhpScope = { projectId: string; scopeId: string };
 type Request =
-  | { kind: "install"; item: CatalogItem }
+  | { kind: "install"; item: CatalogItem; phpScope?: PhpScope }
   | { kind: "task"; input: DependencyInput }
   | { kind: "create"; plan: CreatePlan };
 type Entry = {
@@ -265,7 +266,11 @@ export function useActivity({ enabled, engineId, onInstalled }: {
     try {
       let result: Entry;
       if (request.kind === "install") {
-        result = operationEntry(await api.startInstall(request.item.id), engineId);
+        const { item, phpScope } = request;
+        const operation = phpScope
+          ? await api.phpInstallExtensionScoped(phpScope.projectId, phpScope.scopeId, item.id)
+          : await api.startInstall(item.id);
+        result = operationEntry(operation, engineId);
       } else if (request.kind === "create") {
         result = taskEntry(await api.applyCreate(request.plan), engineId);
       } else {
@@ -291,13 +296,13 @@ export function useActivity({ enabled, engineId, onInstalled }: {
     }
   }
 
-  function startInstall(item: CatalogItem): Promise<void> {
+  function startInstall(item: CatalogItem, phpScope?: PhpScope): Promise<void> {
     const pendingInstall = installPromises.current.get(item.id);
     if (pendingInstall) return pendingInstall;
     if (!enabled) return Promise.reject(new Error("Connect to the engine before installing a package."));
 
     const install = async () => {
-      const request = { kind: "install", item } as const;
+      const request = { kind: "install", item, phpScope } as const;
       const running = ledger.current.find((entry) => entry.operation?.catalogId === item.id && entry.state === "running");
       if (running) patch(running.id, { request });
       const started = running ?? await start(request);
@@ -346,6 +351,8 @@ export function useActivity({ enabled, engineId, onInstalled }: {
     error,
     refresh: () => refresh.current(),
     startInstall,
+    startPhpExtension: (projectId: string, scopeId: string, item: CatalogItem) =>
+      startInstall(item, { projectId, scopeId }),
     startCreate: async (plan: CreatePlan): Promise<Task> => {
       const entry = await start({ kind: "create", plan });
       if (!entry) throw new Error("Connect to the engine or wait for the current creation operation.");
@@ -370,7 +377,7 @@ export function useActivity({ enabled, engineId, onInstalled }: {
     loadOutput,
     retry: async (request: Request) => {
       try {
-        if (request.kind === "install") await startInstall(request.item);
+        if (request.kind === "install") await startInstall(request.item, request.phpScope);
         else await start(request);
       } catch {
         // The request or terminal error is already visible in the activity history.

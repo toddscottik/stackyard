@@ -1,0 +1,40 @@
+.php-extension-list {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.php-extension-inventory {
+  max-height: 330px;
+  margin-top: 12px;
+  overflow: auto;
+}
+
+.php-extension-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--control);
+}
+
+.php-extension-row > div:first-child {
+  flex: 1 1 210px;
+  min-width: 0;
+}
+
+.php-extension-choice {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.php-extension-choice input {
+  margin: 0;
+}
+
+.php-extension-detail {
+  overflow-wrap: anywhere;
+}

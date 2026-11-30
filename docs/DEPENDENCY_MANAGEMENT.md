@@ -38,6 +38,8 @@ For memcached, validate the extension's native dependencies as well as PHP compa
 
 Activation workflow: resolve compatible artifact/dependencies, download/verify, generate candidate ini profile, probe extension load in a separate PHP process, apply the profile, restart only affected PHP workers, and verify the server plus CLI. Retain the previous profile on failure. PHP updates must resolve a compatible extension set before switching the project; never copy old binaries into a different ABI blindly.
 
+In the desktop, choose a PHP scope in the project's **Stack** tab. Review the current ABI, installed extensions and available downloads. Select the extensions for the scope, then choose **Apply profile** to probe the candidate and restart any affected live PHP workers. The result lists the workers that restarted. [Windows Stack verification](evidence/S13-PHP-STACK.md)
+
 ## Acceptance scenarios
 
 1. A Next.js fixture pinned to pnpm installs and runs with that manager; its lockfile is preserved. An npm fixture stays on npm. Workspace operations affect the correct package/root.

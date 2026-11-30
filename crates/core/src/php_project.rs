@@ -17,6 +17,10 @@ pub struct PhpProjectView {
     pub profile: Option<PhpProfile>,
     pub inventory: Vec<PhpExtensionArtifact>,
     pub available: Vec<PhpExtensionDownload>,
+    #[serde(default)]
+    pub incompatible: Vec<PhpExtensionDownload>,
+    #[serde(default)]
+    pub restarted_workers: Vec<String>,
     pub limitations: String,
 }
 
@@ -214,9 +218,12 @@ pub fn php_scope_view(
         }
     }
     inventory.sort_by(|a, b| a.name.cmp(&b.name));
+    let (available, incompatible) = catalog
+        .into_iter()
+        .partition(|item| php::php_abi_compatible(&item.abi, &identity));
     Ok(PhpProjectView {
-        identity: identity.clone(), profile: php::read_php_profile(data_dir, &key)?, inventory,
-        available: catalog.into_iter().filter(|item| php::php_abi_compatible(&item.abi, &identity)).collect(),
+        identity, profile: php::read_php_profile(data_dir, &key)?, inventory,
+        available, incompatible, restarted_workers: Vec::new(),
         limitations: "Native extensions require compatible PHP builds and their native libraries. Managed Memcached is a separate server capability. macOS PHP/artifact launches remain pending.".into(),
     })
 }

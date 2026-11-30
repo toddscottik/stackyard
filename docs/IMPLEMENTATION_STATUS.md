@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 1 December 2026 after Stage 13.2 Windows dependency verification.
+Updated 1 December 2026 after Stage 13.3 Windows PHP Stack verification.
 
 ## Completed preparation
 
@@ -31,7 +31,7 @@ Updated 1 December 2026 after Stage 13.2 Windows dependency verification.
 | 10: Build the shared desktop workspace and activity layer | Done on Windows. Remembered workspace, resource ownership, Activity and log tail verified. Mac pending. | Run the native Mac smoke when available. |
 | 11: Create runnable projects from the desktop | Done on Windows. All four desktop starter flows passed, including FastAPI with managed CPython and reload. Mac pending. | Begin Stage 12.1 read-only import detection. Repeat desktop acceptance on macOS 14.5 arm64 when available. |
 | 12: Import applications and edit their configuration | Done on Windows. Read-only detection, checked configuration save, reload and stopped-project forget passed. Mac pending. | Repeat the desktop import checks on macOS 14.5 arm64 when available. |
-| 13: Unify components, dependencies and PHP extensions | Partial. Windows component inventory, scope selection, dependency feedback and locked recovery passed. | Start 13.3 PHP extension inventory and profiles, then separate update workflows in 13.4. Repeat native checks on macOS. |
+| 13: Unify components, dependencies and PHP extensions | Partial. Windows component inventory, scoped dependencies, and PHP Stack profile, download and restart checks passed. | Complete 13.4 update workflows and the Memcached server/endpoint UI. Repeat native checks on macOS. |
 | 14: Complete project database workflows | Not started | A project can provision or attach a database and use its credentials without manually finding secret files. |
 | 15: Complete sites, HTTPS and desktop settings | Not started | Project Site and global Web/Data settings provide the real routing and host-integration controls. |
 | 16: Finish desktop usability and failure recovery | Not started | All delivered workflows remain usable through keyboard, navigation, cancellation, engine reconnect and offline startup. |
