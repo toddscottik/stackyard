@@ -1085,6 +1085,15 @@ fn print_outcome(outcome: &Outcome) {
                 println!("{} {}", item.role, item.path);
             }
         }
+        Outcome::PackageUses { uses } => {
+            for binding in uses {
+                println!(
+                    "{} {} {} {}",
+                    binding.package_id, binding.project_id, binding.scope_id, binding.role
+                );
+            }
+        }
+        Outcome::ComponentVersion { version } => println!("{version}"),
         Outcome::Operation {
             id,
             catalog_id,

@@ -23,7 +23,7 @@ All workers may read existing documentation. Runtime caches and test data belong
 
 ## Remaining work - 6 November 2026
 
-Stage 12 desktop acceptance passed on Windows. Stage 13.1 shared component operations are ready. Earlier target checks remain pending. Detailed tasks, acceptance, ownership boundaries and handoffs are in DEVELOPMENT_PLAN.md.
+Stage 13.1 component operations passed on Windows on 30 November 2026. Finish Stage 13.2 dependency operations next. Earlier target checks remain pending. Detailed tasks, acceptance, ownership boundaries and handoffs are in DEVELOPMENT_PLAN.md.
 
 | ID | Status / owner | Bounded scope | Dependency |
 | --- | --- | --- | --- |
@@ -32,7 +32,7 @@ Stage 12 desktop acceptance passed on Windows. Stage 13.1 shared component opera
 | S10-DESKTOP | Done on Windows / coordinator | Tasks 10.1-10.4. Workspace, resources, activity and logs. | Native smoke and regression gates passed. Mac pending. See S10-DESKTOP.md. |
 | S11-CREATE | Done on Windows / coordinator; Mac pending | Versioned recipes, safe plan and apply, and four desktop starter flows | All four starter flows passed, including managed CPython download and FastAPI reload. See S11-CREATE.md. |
 | S12-IMPORT | Done on Windows / coordinator; Mac pending | Bounded detection and launch suggestions, configuration review and safe stopped-project forget | Native desktop and CLI flows passed. See S12-IMPORT.md. |
-| S13-COMPONENTS | Ready / unassigned | Start with 13.1 shared component operations, then execute tasks 13.2–13.4 and their acceptance checks | Stages 8A and 9–12 on the Windows baseline. |
+| S13-COMPONENTS | Partial / coordinator | 13.1 verified on Windows. Finish 13.2 dependency recovery and manager checks, then execute 13.3–13.4. | [Component evidence](evidence/S13-COMPONENTS.md). macOS remains pending. |
 | S14-DATABASES | Waiting / unassigned | Complete project database workflows; execute tasks 14.1–14.4 and its acceptance checks | Stages 9–10 and 12; existing Stage 6 providers. |
 | S15-WEB | Waiting / unassigned | Complete sites, HTTPS and desktop settings; execute tasks 15.1–15.4 and its acceptance checks | Stages 9–10 and 12; 8A PHP integration and existing Stage 5. |
 | S16-USABILITY | Waiting / unassigned | Finish desktop usability and failure recovery; execute tasks 16.1–16.4 and its acceptance checks | Stages 10–15. |
@@ -133,4 +133,5 @@ Reviewed on 6 November 2026. [Stage 12 evidence](evidence/S12-IMPORT.md)
 The Dependencies panel shows the install inputs and current task output,
 including empty list results. The engine bounds dependency preparation,
 owner waits and output drain. See [dependency feedback evidence](evidence/S13-DEPENDENCY-FEEDBACK.md).
-The rest of Stage 13 remains ready.
+Scope runtime and tool selection were added during Stage 13.1. The next
+slice is dependency recovery and the remaining manager checks.

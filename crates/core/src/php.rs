@@ -756,14 +756,18 @@ fn probe_error(executable: &Path, detail: impl Into<String>) -> Error {
 /// Readers stop at the limit rather than accumulating unbounded diagnostics.
 /// The controller never joins a pipe reader: a descendant retaining a pipe
 /// cannot make the caller wait past its deadline.
-fn run_probe(command: &mut Command, executable: &Path, timeout: Duration) -> Result<String> {
+pub(crate) fn run_probe(
+    command: &mut Command,
+    executable: &Path,
+    timeout: Duration,
+) -> Result<String> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command
         .spawn()
-        .map_err(|e| Error::io("start isolated PHP probe", e))?;
+        .map_err(|e| Error::io("start executable probe", e))?;
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let (send, receive) = mpsc::channel();
@@ -791,7 +795,7 @@ fn run_probe(command: &mut Command, executable: &Path, timeout: Duration) -> Res
                 Err(e) => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(Error::io("read PHP probe output", e));
+                    return Err(Error::io("read executable probe output", e));
                 }
             };
             if bytes.len() > OUTPUT_LIMIT {
@@ -799,7 +803,7 @@ fn run_probe(command: &mut Command, executable: &Path, timeout: Duration) -> Res
                 let _ = child.wait();
                 return Err(probe_error(
                     executable,
-                    "PHP probe exceeded the 256 KiB output limit",
+                    "executable probe exceeded the 256 KiB output limit",
                 ));
             }
             streams[index] = Some(bytes);
@@ -807,7 +811,7 @@ fn run_probe(command: &mut Command, executable: &Path, timeout: Duration) -> Res
         if status.is_none() {
             match child.try_wait() {
                 Ok(value) => status = value,
-                Err(e) => break Err(Error::io("poll PHP probe", e)),
+                Err(e) => break Err(Error::io("poll executable probe", e)),
             }
         }
         if let (Some(status), [Some(stdout), Some(stderr)]) = (&status, &streams) {
@@ -816,7 +820,7 @@ fn run_probe(command: &mut Command, executable: &Path, timeout: Duration) -> Res
             if !status.success() || !stderr.trim().is_empty() {
                 break Err(probe_error(
                     executable,
-                    format!("isolated PHP probe exited {status}; {}", stderr.trim()),
+                    format!("executable probe exited {status}; {}", stderr.trim()),
                 ));
             }
             break Ok(stdout);
@@ -825,7 +829,7 @@ fn run_probe(command: &mut Command, executable: &Path, timeout: Duration) -> Res
             break Err(probe_error(
                 executable,
                 format!(
-                    "isolated PHP probe timed out after {} ms",
+                    "executable probe timed out after {} ms",
                     timeout.as_millis()
                 ),
             ));

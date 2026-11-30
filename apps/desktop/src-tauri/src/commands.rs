@@ -236,6 +236,9 @@ pub struct StatusView {
 #[serde(rename_all = "camelCase")]
 pub struct PackageView {
     id: String,
+    kind: String,
+    target: String,
+    removable: bool,
     source: String,
     version: String,
     path: String,
@@ -247,6 +250,7 @@ pub struct PackageView {
 #[serde(rename_all = "camelCase")]
 pub struct CatalogView {
     id: String,
+    kind: String,
     name: String,
     version: String,
     target: String,
@@ -464,6 +468,9 @@ pub async fn list_packages() -> Result<Vec<PackageView>, String> {
             .into_iter()
             .map(|package| PackageView {
                 id: package.id,
+                kind: package.kind,
+                target: package.target,
+                removable: package.removable,
                 name: package.name,
                 source: package.source,
                 version: package.version,
@@ -482,6 +489,7 @@ pub async fn list_catalog() -> Result<Vec<CatalogView>, String> {
             .into_iter()
             .map(|package| CatalogView {
                 id: package.id,
+                kind: package.kind,
                 name: package.name,
                 version: package.version,
                 target: package.target,
@@ -529,13 +537,74 @@ fn operation(outcome: Outcome) -> Result<OperationView, String> {
 
 #[tauri::command]
 pub async fn use_existing(role: String, path: String) -> Result<String, String> {
-    match call_within(Command::UseExisting { role, path }, Duration::from_secs(45)).await? {
+    match call_within(
+        Command::RecordComponent { role, path },
+        Duration::from_secs(45),
+    )
+    .await?
+    {
         Outcome::Packages { packages } => Ok(packages
             .first()
             .map(|package| format!("{} {}", package.version, package.path))
             .unwrap_or_else(|| "recorded".to_string())),
         other => Err(format!("unexpected engine reply: {other:?}")),
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageUseView {
+    project_id: String,
+    scope_id: Option<String>,
+    role: String,
+    package_id: String,
+}
+
+#[tauri::command]
+pub async fn list_package_uses() -> Result<Vec<PackageUseView>, String> {
+    match query(Command::ListPackageUses).await? {
+        Outcome::PackageUses { uses } => Ok(uses
+            .into_iter()
+            .map(|item| PackageUseView {
+                project_id: item.project_id,
+                scope_id: (!item.scope_id.is_empty()).then_some(item.scope_id),
+                role: item.role,
+                package_id: item.package_id,
+            })
+            .collect()),
+        other => Err(format!("unexpected engine reply: {other:?}")),
+    }
+}
+
+#[tauri::command]
+pub async fn discover_components() -> Result<Vec<stackyard_core::DiscoveredRuntime>, String> {
+    match query(Command::Discover).await? {
+        Outcome::Discovered { items } => Ok(items),
+        other => Err(format!("unexpected engine reply: {other:?}")),
+    }
+}
+
+#[tauri::command]
+pub async fn validate_component(role: String, path: String) -> Result<String, String> {
+    match call_within(
+        Command::ValidateComponent { role, path },
+        Duration::from_secs(30),
+    )
+    .await?
+    {
+        Outcome::ComponentVersion { version } => Ok(version),
+        other => Err(format!("unexpected engine reply: {other:?}")),
+    }
+}
+
+#[tauri::command]
+pub async fn remove_package(package_id: String) -> Result<(), String> {
+    call_within(
+        Command::RemovePackage { package_id },
+        Duration::from_secs(45),
+    )
+    .await
+    .map(|_| ())
 }
 
 #[tauri::command]

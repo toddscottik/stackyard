@@ -217,6 +217,28 @@ async fn dispatch(
         Command::ListPackages => Ok(Outcome::Packages {
             packages: store.list_packages()?,
         }),
+        Command::ListPackageUses => {
+            let mut uses = store.package_selections()?;
+            uses.extend(store.list_cache_instances()?.into_iter().map(|instance| {
+                stackyard_core::ScopeSelectionRecord {
+                    project_id: instance.id,
+                    scope_id: String::new(),
+                    role: "cache instance".into(),
+                    package_id: instance.package_id,
+                }
+            }));
+            Ok(Outcome::PackageUses { uses })
+        }
+        Command::ValidateComponent { role, path } => Ok(Outcome::ComponentVersion {
+            version: stackyard_core::validate_component(data_dir, role, Path::new(path))?,
+        }),
+        Command::RecordComponent { role, path } => Ok(Outcome::Packages {
+            packages: vec![stackyard_core::record_component(
+                data_dir,
+                role,
+                Path::new(path),
+            )?],
+        }),
         Command::PhpStatus { project_id } => Ok(Outcome::Php {
             view: Box::new(stackyard_core::php_project::php_project_view(
                 data_dir, project_id,

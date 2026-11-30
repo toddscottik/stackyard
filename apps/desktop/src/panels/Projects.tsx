@@ -198,8 +198,8 @@ function Workspace({ project, packages, front, enabled, visible, onFront, onProj
         <div key={item} id={`workspace-${item}`} role="tabpanel" aria-labelledby={`tab-${item}`} hidden={tab !== item}>
           {tab === item && item === "Overview" ? <Overview project={project} packages={packages}
             enabled={enabled} refreshProjects={refreshProjects} /> : null}
-          {tab === item && item === "Dependencies" ? <Dependencies project={project} enabled={enabled && visible}
-            activity={activity} onActivity={onActivity} /> : null}
+          {tab === item && item === "Dependencies" ? <Dependencies project={project} packages={packages}
+            enabled={enabled && visible} onProject={onProject} activity={activity} onActivity={onActivity} /> : null}
           {tab === item && item === "Logs" ? <Logs projectId={project.id} services={project.services} enabled={enabled && visible} /> : null}
           {tab === item && item === "Site" ? <Site projectId={project.id} front={front} enabled={enabled} onFront={onFront} /> : null}
           {tab === item && item === "Configuration" ? <ProjectConfiguration project={project} enabled={enabled}
@@ -273,8 +273,9 @@ function Overview({ project, packages, enabled, refreshProjects }: Pick<Workspac
   );
 }
 
-function Dependencies({ project, enabled, activity, onActivity }: {
-  project: Project; enabled: boolean; activity: ActivityController; onActivity: () => void;
+function Dependencies({ project, packages, enabled, onProject, activity, onActivity }: {
+  project: Project; packages: Installed[]; enabled: boolean; onProject: (project: Project) => void;
+  activity: ActivityController; onActivity: () => void;
 }) {
   const [scopeId, setScopeId] = useState(project.scopes[0]?.id ?? "");
   const [directory, setDirectory] = useState("");
@@ -316,6 +317,24 @@ function Dependencies({ project, enabled, activity, onActivity }: {
         <input id="dep-scope" className="input" disabled={busy} value={directory} onChange={(event) => setDirectory(event.target.value)}
           placeholder="Empty uses the project root" />
       </div> : null}
+      {scope && [scope.runtime, ...(["pnpm", "uv", "composer"].includes(scope.manager) ? [scope.manager] : [])].map((role) => {
+        const key = `select:${scope.id}:${role}`;
+        const choices = packages.filter((item) => item.name === role);
+        const selected = scope.selections.find((item) => item.role === role);
+        return <div key={key} className="field">
+          <label htmlFor={key}>{role} {role === scope.runtime ? "runtime" : "tool"}</label>
+          <select id={key} className="input" value={selected?.packageId ?? ""} disabled={!enabled || busy || states[key]?.pending || !choices.length}
+            onChange={(event) => {
+              const id = event.target.value;
+              if (id) void run(key, async () => onProject(await api.selectScopePackage(project.id, scope.id, id)));
+            }}>
+            <option value="">{choices.length ? `Choose ${role}` : `No ${role} recorded`}</option>
+            {choices.map((item) => <option key={item.id} value={item.id}>{item.version} · {item.source}</option>)}
+          </select>
+          {selected && <p className="hint">{selected.origin === "scope" ? "Selected for this scope" : `Inherited from ${selected.origin === "global" ? "the global default" : "the project"}`}</p>}
+          {states[key]?.error && <p role="alert" className="action-error">{states[key].error}</p>}
+        </div>;
+      })}
       <section className="block" aria-label="Install target">
         <h3>Install target</h3>
         {overview.loading && !overview.value && <p className="hint" role="status">Reading dependency declarations…</p>}

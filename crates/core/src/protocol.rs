@@ -27,6 +27,15 @@ pub enum Command {
     Stop,
     ListCatalog,
     ListPackages,
+    ListPackageUses,
+    ValidateComponent {
+        role: String,
+        path: String,
+    },
+    RecordComponent {
+        role: String,
+        path: String,
+    },
     PhpStatus {
         project_id: String,
     },
@@ -361,6 +370,12 @@ pub enum Outcome {
     },
     Packages {
         packages: Vec<crate::store::PackageRecord>,
+    },
+    PackageUses {
+        uses: Vec<crate::store::ScopeSelectionRecord>,
+    },
+    ComponentVersion {
+        version: String,
     },
     Discovered {
         items: Vec<DiscoveredRuntime>,

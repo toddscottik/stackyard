@@ -47,6 +47,7 @@ export function App() {
   const engineId = probe.value?.pid ?? null;
   const projects = useResource(api.projects, { enabled, identity: engineId, pollMs: 1200 });
   const packages = useResource(api.packages, { enabled, identity: engineId });
+  const componentUses = useResource(api.packageUses, { enabled: enabled && section === "components", identity: engineId });
   const catalog = useResource(api.catalog, { enabled, identity: engineId });
   const front = useResource(api.front, { enabled, identity: engineId });
   const databases = useResource(api.databases, { enabled, identity: engineId });
@@ -131,8 +132,11 @@ export function App() {
       <div hidden={section !== "components"}>
         {enabled ? <ResourceNotice name="installed components" resource={packages} /> : null}
         {enabled ? <ResourceNotice name="component catalog" resource={catalog} /> : null}
+        {enabled ? <ResourceNotice name="component references" resource={componentUses} /> : null}
         <Components catalog={catalog.value ?? []} packages={packages.value ?? []} desktop={enabled}
-          onInstall={activity.startInstall} installing={activity.installing} onRefresh={packages.refresh} />
+          projects={known ?? []} uses={componentUses.error ? undefined : componentUses.value ?? undefined}
+          activity={activity} onActivity={() => setSection("activity")}
+          onRefresh={() => { packages.refresh(); componentUses.refresh(); projects.refresh(); }} />
       </div>
       <div hidden={section !== "databases"}>
         {enabled ? <ResourceNotice name="databases" resource={databases} /> : null}

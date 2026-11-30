@@ -769,6 +769,29 @@ impl Store {
         Ok(count > 0)
     }
 
+    pub fn package_selections(&self) -> Result<Vec<ScopeSelectionRecord>> {
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT project_id, '', role, package_id FROM selections
+             UNION ALL SELECT project_id, scope_id, role, package_id FROM scope_selections
+             ORDER BY 1, 2, 3",
+            )
+            .map_err(|source| Error::database("prepare component references", source))?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(ScopeSelectionRecord {
+                    project_id: row.get(0)?,
+                    scope_id: row.get(1)?,
+                    role: row.get(2)?,
+                    package_id: row.get(3)?,
+                })
+            })
+            .map_err(|source| Error::database("query component references", source))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|source| Error::database("read component references", source))
+    }
+
     fn migrate(&self) -> Result<()> {
         self.conn
             .execute_batch(

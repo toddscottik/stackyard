@@ -1,0 +1,91 @@
+.pair.component-layout {
+  align-items: start;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}
+
+.component-sidebar {
+  display: grid;
+  min-width: 0;
+  gap: var(--gap);
+}
+
+.component-group {
+  margin-top: 20px;
+}
+
+.component-entry {
+  border-top: 1px solid var(--border);
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+
+.component-entry-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.component-layout .hint,
+.component-layout .error {
+  overflow-wrap: anywhere;
+}
+
+.component-entry .hint {
+  margin: 4px 0;
+}
+
+.component-actions {
+  align-items: center;
+  margin: 8px 0 0;
+}
+
+.component-confirm {
+  flex-basis: 100%;
+}
+
+.component-references {
+  margin: 0;
+  padding-inline-start: 20px;
+  color: var(--muted);
+}
+
+.component-existing-form,
+.component-candidates {
+  margin-top: 12px;
+}
+
+.component-candidates {
+  max-height: 210px;
+  overflow: auto;
+  padding: 2px;
+}
+
+.component-candidates .btn {
+  display: block;
+  max-width: 100%;
+  min-height: 38px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  margin-bottom: 4px;
+}
+
+.component-path-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.component-path-field .input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+@media (max-width: 1050px) {
+  .pair.component-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -323,7 +323,7 @@ fn transient_io(error: &io::Error) -> bool {
 }
 
 pub fn adopt_existing(data_dir: &Path, role: &str, executable: &Path) -> Result<PackageRecord> {
-    record_existing(data_dir, role, executable, true)
+    record_existing(data_dir, role, executable, true, false)
 }
 
 pub fn record_existing_runtime(
@@ -336,15 +336,14 @@ pub fn record_existing_runtime(
             "Choose an absolute Node or Python executable path".into(),
         ));
     }
-    record_existing(data_dir, role, executable, false)
+    record_existing(data_dir, role, executable, false, false)
 }
 
-fn record_existing(
-    data_dir: &Path,
-    role: &str,
-    executable: &Path,
-    select_default: bool,
-) -> Result<PackageRecord> {
+pub fn validate_component(data_dir: &Path, role: &str, executable: &Path) -> Result<String> {
+    probe_component(data_dir, role, executable, true)
+}
+
+fn probe_component(data_dir: &Path, role: &str, executable: &Path, strict: bool) -> Result<String> {
     if !matches!(
         role,
         "node" | "python" | "php" | "composer" | "pnpm" | "uv" | "apache" | "mysql" | "postgres"
@@ -353,18 +352,26 @@ fn record_existing(
             "existing selection for {role} is not supported"
         )));
     }
-    if !executable.is_file() {
+    if !executable.is_absolute()
+        || !fs::metadata(executable).is_ok_and(|entry| entry.is_file() && entry.len() > 0)
+    {
         return Err(Error::ProbeFailed {
             path: executable.to_path_buf(),
-            detail: "executable does not exist".to_string(),
+            detail: "choose an absolute path to an existing executable or composer.phar".into(),
         });
     }
     let args = match role {
-        "node" => vec!["-v".to_string()],
-        "python" => vec![
-            "-c".to_string(),
-            "import sys; print(sys.version.split()[0])".to_string(),
+        "node" if strict => vec![
+            "-p".into(),
+            "'node v' + process.versions.node + ' ' + process.arch".into(),
         ],
+        "python" if strict => vec![
+            "-I".into(),
+            "-c".to_string(),
+            "import platform, struct; print('Python', platform.python_version(), platform.machine(), struct.calcsize('P') * 8)".into(),
+        ],
+        "node" => vec!["-v".into()],
+        "python" => vec!["-c".into(), "import sys; print(sys.version.split()[0])".into()],
         "uv" => vec!["--version".to_string()],
         "apache" => vec!["-v".to_string()],
         "mysql" => vec!["--no-defaults".to_string(), "--version".to_string()],
@@ -388,25 +395,73 @@ fn record_existing(
     } else {
         command_line(executable, &args)?
     };
-    let version = if role == "apache" {
-        crate::apache::parse_apache_version(&probed).ok_or_else(|| Error::ProbeFailed {
-            path: executable.to_path_buf(),
-            detail: format!("could not read an Apache version from {probed:?}"),
-        })?
-    } else if role == "uv" || role == "composer" {
-        probed
-            .split_whitespace()
-            .nth(if role == "composer" { 2 } else { 1 })
-            .unwrap_or(probed.as_str())
-            .to_string()
-    } else {
-        probed
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_string()
+    let parts: Vec<_> = probed.split_whitespace().collect();
+    let version = match (role, parts.as_slice()) {
+        ("node", ["node", version, arch]) if *arch == node_arch() => Some((*version).into()),
+        ("python", ["Python", version, arch, "64"])
+            if arch.eq_ignore_ascii_case(std::env::consts::ARCH)
+                || (cfg!(target_arch = "x86_64") && arch.eq_ignore_ascii_case("AMD64"))
+                || (cfg!(target_arch = "aarch64") && arch.eq_ignore_ascii_case("arm64")) =>
+        {
+            Some((*version).into())
+        }
+        ("apache", _) => crate::apache::parse_apache_version(&probed),
+        ("uv", ["uv", version, ..])
+        | ("composer", ["Composer", "version", version, ..])
+        | ("postgres", ["postgres", "(PostgreSQL)", version, ..]) => Some((*version).into()),
+        ("mysql", _) => parts
+            .windows(2)
+            .find(|pair| pair[0] == "Ver")
+            .map(|pair| pair[1].into()),
+        ("php" | "pnpm", [version]) => Some((*version).into()),
+        (_, [version, ..]) if !strict => Some((*version).into()),
+        _ => None,
     };
+    version
+        .filter(|version: &String| {
+            let version = version.strip_prefix('v').unwrap_or(version);
+            version.split_once('.').is_some_and(|(major, rest)| {
+                !major.is_empty()
+                    && major.bytes().all(|byte| byte.is_ascii_digit())
+                    && rest.starts_with(|first: char| first.is_ascii_digit())
+            })
+        })
+        .ok_or_else(|| Error::ProbeFailed {
+            path: executable.to_path_buf(),
+            detail: format!("could not confirm a compatible {role} version: {probed:?}"),
+        })
+}
+
+fn node_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        arch => arch,
+    }
+}
+
+pub fn record_component(data_dir: &Path, role: &str, executable: &Path) -> Result<PackageRecord> {
+    if !executable.is_absolute() {
+        return Err(Error::InvalidMessage(
+            "Choose an absolute component path".into(),
+        ));
+    }
+    record_existing(data_dir, role, executable, false, true)
+}
+
+fn record_existing(
+    data_dir: &Path,
+    role: &str,
+    executable: &Path,
+    select_default: bool,
+    strict: bool,
+) -> Result<PackageRecord> {
+    let executable = crate::plain_path(
+        executable
+            .canonicalize()
+            .map_err(|source| Error::io("resolve component path", source))?,
+    );
+    let version = probe_component(data_dir, role, &executable, strict)?;
     let id = format!("existing-{role}");
     let store = Store::open(data_dir)?;
     if store.get_package(&id)?.is_some() {
@@ -432,7 +487,7 @@ fn record_existing(
         removable: false,
     };
     store.insert_package(&record)?;
-    if role == "php" {
+    if select_default && role == "php" {
         if let Err(error) = crate::updates::switch_project(data_dir, DEFAULT_PROJECT, &id) {
             store.delete_package(&id)?;
             return Err(error);
@@ -555,11 +610,36 @@ pub fn discover_candidates() -> Vec<(String, PathBuf)> {
             }
         }
     }
+    if let Some(path) = std::env::var_os("PATH") {
+        let roles = [
+            ("node", "node"),
+            ("python", "python3"),
+            ("python", "python"),
+            ("php", "php"),
+            ("pnpm", "pnpm"),
+            ("uv", "uv"),
+            ("apache", "httpd"),
+            ("mysql", "mysqld"),
+            ("postgres", "postgres"),
+        ];
+        for directory in std::env::split_paths(&path).filter(|path| path.is_absolute()) {
+            for (role, binary) in roles {
+                let mut executable = directory.join(binary);
+                if cfg!(windows) {
+                    executable.set_extension("exe");
+                }
+                push_file(&mut found, role, executable);
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found.truncate(48);
     found
 }
 
 fn push_file(found: &mut Vec<(String, PathBuf)>, role: &str, path: PathBuf) {
-    if path.is_file() {
+    if fs::metadata(&path).is_ok_and(|entry| entry.is_file() && entry.len() > 0) {
         found.push((role.to_string(), path));
     }
 }
@@ -588,17 +668,9 @@ fn validate_id(id: &str) -> Result<()> {
 }
 
 fn command_line(executable: &Path, args: &[String]) -> Result<String> {
-    let output = Command::new(executable)
-        .args(args)
-        .output()
-        .map_err(|source| Error::io("run package executable", source))?;
-    if !output.status.success() {
-        return Err(Error::ProbeFailed {
-            path: executable.to_path_buf(),
-            detail: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        });
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
+    let mut command = Command::new(executable);
+    command.args(args);
+    let text = crate::php::run_probe(&mut command, executable, Duration::from_secs(10))?;
     Ok(text.lines().next().unwrap_or("").trim().to_string())
 }
 

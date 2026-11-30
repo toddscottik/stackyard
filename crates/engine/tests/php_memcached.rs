@@ -85,6 +85,122 @@ fn install(dir: &Path, id: &str, archive: &Path) -> PackageRecord {
     .unwrap_or_else(|error| panic!("install verified {id}: {error}"))
 }
 
+#[tokio::test]
+async fn component_inventory_keeps_scope_versions_isolated() {
+    let (Some(old), Some(new), Some(node)) = (
+        std::env::var_os("STACKYARD_TEST_PHP8511_ARCHIVE"),
+        std::env::var_os("STACKYARD_TEST_PHP8512_ARCHIVE"),
+        std::env::var_os("STACKYARD_TEST_NODE"),
+    ) else {
+        eprintln!("SKIPPED native component acceptance: set both verified PHP archives and the Node executable");
+        return;
+    };
+    let engine = Engine::start().await;
+    let call = |cmd| roundtrip(&engine.dir, cmd);
+    let path = PathBuf::from(node);
+    let before = fs::metadata(&path).unwrap().modified().unwrap();
+    let path = path.display().to_string();
+    assert!(matches!(
+        call(Command::ValidateComponent { role: "node".into(), path: path.clone() }).await.unwrap(),
+        Outcome::ComponentVersion { version } if version.starts_with('v')
+    ));
+    assert!(call(Command::ValidateComponent {
+        role: "python".into(),
+        path: path.clone()
+    })
+    .await
+    .is_err());
+    assert!(
+        matches!(call(Command::ListPackages).await.unwrap(), Outcome::Packages { packages } if packages.is_empty())
+    );
+    assert!(
+        matches!(call(Command::RecordComponent { role: "node".into(), path: path.clone() }).await.unwrap(),
+        Outcome::Packages { packages } if packages[0].source == "existing" && !packages[0].removable)
+    );
+    assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), before);
+    assert!(
+        matches!(call(Command::ListPackageUses).await.unwrap(), Outcome::PackageUses { uses } if uses.is_empty())
+    );
+    assert!(call(Command::RemovePackage {
+        package_id: "existing-node".into()
+    })
+    .await
+    .is_err());
+
+    let old = install(&engine.dir, "php-8.5.11-windows-x64", Path::new(&old));
+    let new = install(&engine.dir, "php-8.5.12-1-windows-x64", Path::new(&new));
+    let root = engine.dir.join("two scopes");
+    for scope in ["first", "second"] {
+        fs::create_dir_all(root.join(scope)).unwrap();
+    }
+    fs::write(
+        root.join("stackyard.toml"),
+        r#"
+schema = 2
+name = "two-scopes"
+[[scope]]
+id = "first"
+directory = "first"
+runtime = "php"
+manager = "composer"
+[[scope]]
+id = "second"
+directory = "second"
+runtime = "php"
+manager = "composer"
+[[service]]
+id = "worker"
+scope = "first"
+working_directory = "first"
+command = ["php", "worker.php"]
+readiness = {kind = "process", grace_ms = 100}
+"#,
+    )
+    .unwrap();
+    call(Command::ImportProject {
+        path: root.display().to_string(),
+    })
+    .await
+    .unwrap();
+    for (scope, package) in [("first", &old), ("second", &old), ("first", &new)] {
+        call(Command::SelectScopePackage {
+            project_id: "two-scopes".into(),
+            scope_id: scope.into(),
+            package_id: package.id.clone(),
+        })
+        .await
+        .unwrap();
+    }
+    let Outcome::PackageUses { uses } = call(Command::ListPackageUses).await.unwrap() else {
+        panic!("expected component references");
+    };
+    for (scope, package) in [("first", &new), ("second", &old)] {
+        assert!(Path::new(&package.launch).is_file());
+        assert!(uses.iter().any(|entry| entry.project_id == "two-scopes"
+            && entry.scope_id == scope
+            && entry.package_id == package.id));
+        assert!(call(Command::RemovePackage {
+            package_id: package.id.clone()
+        })
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("selection"));
+    }
+    call(Command::SelectScopePackage {
+        project_id: "two-scopes".into(),
+        scope_id: "second".into(),
+        package_id: new.id.clone(),
+    })
+    .await
+    .unwrap();
+    call(Command::RemovePackage { package_id: old.id })
+        .await
+        .unwrap();
+    assert!(!Path::new(&old.path).exists());
+    assert!(Path::new(&new.launch).is_file());
+}
+
 async fn select(dir: &Path, project: &str, package: &str) {
     roundtrip(
         dir,

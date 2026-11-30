@@ -8,7 +8,8 @@ export type Status = {
   lastEvent: string | null;
 };
 
-export type CatalogItem = { id: string; name: string; version: string; target: string };
+export type CatalogItem = { id: string; kind: string; name: string; version: string; target: string };
+export type PackageUse = { projectId: string; scopeId: string | null; role: string; packageId: string };
 export type RecipeInfo = {
   id: string;
   version: number;
@@ -41,6 +42,9 @@ export type CreatePlan = {
 };
 export type Installed = {
   id: string;
+  kind: string;
+  target: string;
+  removable: boolean;
   name: string;
   source: string;
   version: string;
@@ -233,6 +237,11 @@ export const api = {
   setting: (key: string) => invoke<string | null>("engine_setting", { key }),
   putSetting: (key: string, value: string) => invoke<void>("put_setting", { key, value }),
   packages: () => invoke<Installed[]>("list_packages"),
+  packageUses: () => invoke<PackageUse[]>("list_package_uses"),
+  discoverComponents: () => invoke<{ role: string; path: string }[]>("discover_components"),
+  pickComponentFile: () => invoke<string | null>("pick_component_file"),
+  validateComponent: (role: string, path: string) => invoke<string>("validate_component", { role, path }),
+  removePackage: (packageId: string) => invoke<void>("remove_package", { packageId }),
   catalog: () => invoke<CatalogItem[]>("list_catalog"),
   startInstall: (catalogId: string) => invoke<Operation>("start_install", { catalogId }),
   installStatus: (operationId: string) => invoke<Operation>("install_status", { operationId }),

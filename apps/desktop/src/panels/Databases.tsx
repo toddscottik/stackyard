@@ -111,7 +111,7 @@ export function DatabasesScreen({
                 const item = catalog.find((entry) => entry.name === engine);
                 if (!item) throw new Error(`No ${engine} package is published for this machine.`);
                 await onInstall(item);
-                recorded = { id: item.id, name: item.name, source: "managed", version: item.version, path: "", launch: "" };
+                recorded = { ...item, source: "managed", path: "", launch: "", removable: true };
               }
               await api.selectPackage("default", recorded.id);
               const view = await api.createDatabase(engine, chosen);

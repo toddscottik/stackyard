@@ -250,7 +250,7 @@ export function CreateProject({ enabled, packages, catalog, projects, activity, 
             <option value="">Choose package manager</option>{recipeManagers.map((item) => <option key={item} value={item}>{item}{item === "pnpm" ? " · 12.16.1 pinned" : ""}</option>)}
           </select></div>
         </div>
-        {selectedRuntime && <p className="meta">Selected {selectedRuntime.version} from {"source" in selectedRuntime ? selectedRuntime.source : selectedRuntime.target}. Runtime is recorded for this project; it is not upgraded globally.</p>}
+        {selectedRuntime && <p className="meta">Selected {selectedRuntime.version} · {selectedRuntime.target}</p>}
         {manager === "pnpm" && (managerOptions.length ? <div className="field">
           <label htmlFor="create-tool">pnpm 12.16.1 executable</label>
           <select id="create-tool" className="input" value={selectedTool?.key ?? ""} disabled={draftLocked}

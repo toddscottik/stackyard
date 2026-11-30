@@ -36,6 +36,9 @@ User instructions take precedence over repository guidance. For implementation s
 
 ## Verification and completion
 
+- For build-heavy work, measure the Cargo target and stage artifact directories before and after the task, including any project-specific targets in the OS temp directory. Share one compatible Cargo target across agents and stages. Use `CARGO_INCREMENTAL=0` and omit dev/test debug symbols when the checks do not need them.
+- Reuse verified native test inputs, package stores and wheelhouses. Once a run is verified, keep its reproducible scripts and concise evidence, then clean up its disposable profiles, project copies and duplicate extractions. Check ownership, links and active processes before cleanup, and preserve the build the user launches.
+
 - Test changed behavior with appropriate checks. Lifecycle/download/data changes need real integration evidence in disposable fixtures; pure documentation changes need link/format/diff checks, not invented application tests.
 - Record the actual OS, architecture, artifact versions, commands, and results. Source metadata, successful compilation, and mocks do not prove runtime support. Missing Mac checks stay pending.
 - Exercise failure paths relevant to the task: occupied ports, interrupted downloads, process exit, invalid config, and persistent data as applicable.
