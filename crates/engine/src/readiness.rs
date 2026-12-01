@@ -1,6 +1,6 @@
 //! Bounded readiness checks. HTTP status is observed without following redirects;
 //! TCP only connects; a process worker never needs a listening endpoint.
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -158,6 +158,8 @@ fn http_status_line(
         remaining(deadline)?,
     )
     .ok()?;
+    // A short socket timeout only lets cancellation be polled. It is not the probe deadline.
+    stream.set_nonblocking(false).ok()?;
     stream.set_write_timeout(Some(remaining(deadline)?)).ok()?;
     stream
         .write_all(
@@ -167,9 +169,20 @@ fn http_status_line(
         .ok()?;
     let mut line = Vec::with_capacity(64);
     while line.len() < 256 && !cancelled() {
-        stream.set_read_timeout(Some(remaining(deadline)?)).ok()?;
+        let timeout = remaining(deadline)?;
+        stream.set_read_timeout(Some(timeout)).ok()?;
         let mut byte = [0];
-        stream.read_exact(&mut byte).ok()?;
+        match stream.read_exact(&mut byte) {
+            Ok(()) => {}
+            Err(err) if read_can_retry(&err) => {
+                // WouldBlock returns immediately on a nonblocking socket. TimedOut already waited.
+                if err.kind() == ErrorKind::WouldBlock {
+                    thread::sleep(Duration::from_millis(15).min(timeout));
+                }
+                continue;
+            }
+            Err(_) => return None,
+        }
         line.push(byte[0]);
         if line.ends_with(b"\r\n") {
             return parse_status(&line);
@@ -179,6 +192,13 @@ fn http_status_line(
         }
     }
     None
+}
+
+fn read_can_retry(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted
+    ) || (cfg!(windows) && err.raw_os_error() == Some(10060))
 }
 
 fn parse_status(line: &[u8]) -> Option<u16> {
@@ -231,6 +251,29 @@ mod tests {
             }),
             Some(307)
         );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn slow_status_line_is_observed_before_the_deadline() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 512];
+            let count = stream.read(&mut request).unwrap();
+            assert!(count > 0);
+            thread::sleep(Duration::from_millis(350));
+            stream
+                .write_all(b"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:1/never-follow\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+        });
+        let started = Instant::now();
+        assert_eq!(
+            http_status_line(port, "/", started + Duration::from_secs(2), &|| false),
+            Some(307)
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
         server.join().unwrap();
     }
 
