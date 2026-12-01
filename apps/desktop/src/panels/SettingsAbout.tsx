@@ -45,6 +45,7 @@ function Diagnostics({ enabled, native }: { enabled: boolean; native: boolean })
   return <section className="settings-card" aria-labelledby="settings-diagnostics-heading">
     <h2 id="settings-diagnostics-heading">Diagnostics</h2>
     <p className="hint">Review projects, installed packages, and database status before saving a redacted text report.</p>
+    {!enabled && !report && <p className="hint">Reconnect to the engine to create a report.</p>}
     <div className="settings-actions">
       <button type="button" className="btn" disabled={!enabled || action?.pending} onClick={() => {
         setSaved("");

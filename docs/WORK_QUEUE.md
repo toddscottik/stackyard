@@ -23,7 +23,7 @@ All workers may read existing documentation. Runtime caches and test data belong
 
 ## Remaining work — 1 December 2026
 
-Stage 15 is implemented through 15.4. Stage 16.1 reviews desktop states, destructive actions, and duplicate controls. Native Windows, PHP execution on macOS, OS/browser trust and integrated desktop checks remain open. See [the development plan](DEVELOPMENT_PLAN.md).
+Stage 16.1 is implemented. Stage 16.2 covers native copy, save, and picker behavior, keyboard traversal, focus return, status cues, and reduced motion. Native Windows, PHP execution on macOS, OS/browser trust and integrated desktop checks remain open. See [the development plan](DEVELOPMENT_PLAN.md).
 
 | ID | Status / owner | Bounded scope | Dependency |
 | --- | --- | --- | --- |
@@ -35,7 +35,7 @@ Stage 15 is implemented through 15.4. Stage 16.1 reviews desktop states, destruc
 | S13-COMPONENTS | Implemented / coordinator, target checks pending | 13.1–13.3 verified on Windows. Stage 13.4 update workflows and Memcached controls passed browser checks. Native Mac cache lifecycle and endpoint checks passed with an explicit test binary. | [Components](evidence/S13-COMPONENTS.md), [dependency recovery](evidence/S13-DEPENDENCY-RECOVERY.md), [PHP Stack](evidence/S13-PHP-STACK.md), and [update workflows](evidence/S13-UPDATE-WORKFLOWS.md). |
 | S14-DATABASES | Implemented / coordinator; target checks pending | Stage 14.4 restores managed database archives or SQLite copies into fresh targets. | [Instance workflows](evidence/S14-DATABASES.md), [credential mappings](evidence/S14-DATABASE-MAPPINGS.md), [reviewed `.env` export](evidence/S14-DOTENV.md) and [backup and restore](evidence/S14-BACKUP.md). Native MySQL and integrated desktop checks remain open. |
 | S15-WEB | Implemented / coordinator, target checks pending | Site configuration, Web settings, scoped project actions, data maintenance and About implemented through Stage 15.4. | [Site](evidence/S15-SITE.md), [Web](evidence/S15-WEB.md), [project actions](evidence/S15-ACTIONS.md) and [settings](evidence/S15-SETTINGS.md). Native PHP, Windows and OS/browser trust remain open. |
-| S16-USABILITY | Next / coordinator | Start with 16.1 and review empty, loading, error and disabled states, destructive consequences and duplicate actions. | Stages 10–15 implementation. Cross-target acceptance stays tracked. |
+| S16-USABILITY | In progress / coordinator | Stage 16.1 desktop states, action reviews and ownership implemented. Stage 16.2 native controls and keyboard usability are next. | [UI regression checklist and evidence](evidence/S16-STATES.md). Cross-target acceptance stays tracked. |
 | S17-ACCEPTANCE | Waiting / unassigned | Accept the integrated app on Windows and macOS; execute tasks 17.1–17.4 and its acceptance checks | Stages 8A and 9–16; approved artifacts for every advertised target capability. |
 | S18-PUBLIC | Deferred / unassigned | Signing, notarization, verified distribution/updater and clean-machine release tests | Stage 17 and distribution/license decisions |
 

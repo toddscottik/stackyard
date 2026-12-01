@@ -4,6 +4,7 @@ import {
   type CatalogItem, type PhpExtensionArtifact, type PhpExtensionDownload, type PhpIdentity, type Project, type Scope,
 } from "../api";
 import { useResource } from "../useResource";
+import { ConfirmAction } from "../ConfirmAction";
 import type { ActivityController } from "./Activity";
 import "./php-stack.css";
 
@@ -13,6 +14,7 @@ type Props = {
   activity: ActivityController;
   onActivity: () => void;
   refreshProjects: () => void;
+  onDependencies: () => void;
 };
 
 function abiDetails(abi: PhpIdentity) {
@@ -56,7 +58,11 @@ function ProjectPhpStack(props: Props) {
         {scopes.map((item) => <option key={item.id} value={item.id}>{item.id} · {item.directory || "."}</option>)}
       </select>
     </div>
-    <ScopedPhpStack key={JSON.stringify([scope.id, scope.directory, selection])} {...props} scope={scope} />
+    {selection ? <ScopedPhpStack key={JSON.stringify([scope.id, scope.directory, selection])} {...props} scope={scope} /> :
+      <section className="block">
+        <p className="hint">Select a PHP runtime for {scope.id} before inspecting extensions.</p>
+        <button type="button" className="btn" onClick={props.onDependencies}>Choose runtime in Dependencies</button>
+      </section>}
   </section>;
 }
 
@@ -83,6 +89,7 @@ function ScopedPhpStack({ project, scope, enabled, activity, onActivity, refresh
   const dirty = selectedIds.length !== activeIds.length || selectedIds.some((id) => !activeIds.includes(id));
   const busy = applying || installing !== null;
   const disabled = !enabled || busy || resource.loading || Boolean(resource.error);
+  const workers = project.services.filter((service) => service.scopeId === scope.id && ["starting", "running"].includes(service.state));
 
   function toggle(item: PhpExtensionArtifact, checked: boolean) {
     const name = item.name.toLowerCase();
@@ -165,8 +172,8 @@ function ScopedPhpStack({ project, scope, enabled, activity, onActivity, refresh
   return <>
     {!enabled && <p className="hint" role="status">Connect to the engine to manage PHP extensions.</p>}
     {resource.loading && <p className="hint" role="status">{status ? "Refreshing PHP extensions…" : "Inspecting the selected PHP runtime…"}</p>}
-    {resource.error && <p className="action-error" role="alert">{resource.error}{" "}
-      <button type="button" className="btn" disabled={!enabled || resource.loading || busy} onClick={resource.refresh}>Retry</button>
+    {resource.error && <p className="action-error" role="alert">Could not inspect PHP in {scope.id}. {resource.error}{" "}
+      <button type="button" className="btn" disabled={!enabled || resource.loading || busy} onClick={resource.refresh}>Retry PHP inspection</button>
     </p>}
     {status && <>
       <section className="block" aria-label="PHP runtime">
@@ -181,18 +188,23 @@ function ScopedPhpStack({ project, scope, enabled, activity, onActivity, refresh
           ? <>Saved revision <span className="mono">{status.profile.revision}</span> · {active.length} selected</>
           : "No saved extension profile for this scope."}</p>
         {stale.length > 0 && <p className="hint">Some saved extensions are missing from the installed inventory. Clear them or select an installed replacement before applying.</p>}
-        {inventory.length + stale.length + missingFromDraft.length === 0 && <p className="empty">No installed extensions are available for this PHP runtime.</p>}
-        {dirty && <p className="hint">{selectedIds.length} selected for the candidate profile. Applying probes the selected extensions. Running PHP services in this scope may restart.</p>}
+        {inventory.length + stale.length + missingFromDraft.length === 0 && <p className="empty">Install a compatible extension from the catalog below to add it to this profile.</p>}
+        {dirty && <p className="hint">{selectedIds.length} selected for the candidate profile.</p>}
         {dirty && invalid && <p className="hint">Clear unavailable extensions before applying.</p>}
         <div className="row">
-          <button type="button" className="btn primary" disabled={disabled || !dirty || invalid} onClick={() => void apply()}>
-            {applying ? "Applying profile…" : "Apply profile"}
-          </button>
+          {workers.length ? <ConfirmAction key={JSON.stringify(selectedIds)} className="btn primary"
+            label="Apply profile" confirmLabel="Apply profile and restart workers" disabled={disabled || !dirty || invalid}
+            consequence={`Applying the profile probes selected extensions and may restart ${workers.map((service) => service.id).join(", ")}.`}
+            onConfirm={() => void apply()} /> :
+            <button type="button" className="btn primary" disabled={disabled || !dirty || invalid} onClick={() => void apply()}>
+              Apply profile
+            </button>}
           <button type="button" className="btn ghost" disabled={busy || draft === null} onClick={() => {
             setDraft(null);
             setApplyError("");
           }}>Discard changes</button>
         </div>
+        {applying && <p className="hint" role="status">Applying the PHP profile for {scope.id}…</p>}
         {restarted && <p className="hint" role="status">{restarted.length
           ? `Profile applied. Restarted PHP workers: ${restarted.join(", ")}.`
           : "Profile applied. No PHP workers restarted."}</p>}

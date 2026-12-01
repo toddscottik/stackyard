@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { api, type ConfigSite, type Front, type FrontSite, type Service } from "../api";
 import { useAction } from "../useAction";
 import { useResource } from "../useResource";
+import { ConfirmAction } from "../ConfirmAction";
 import "./project-site.css";
 
 const handlers = new Map([
@@ -16,12 +17,15 @@ function sameRoute(saved: ConfigSite | null, published: FrontSite | undefined, p
     (published.declaredPort == null || published.declaredPort === port));
 }
 
-export function ProjectSite({ projectId, services, front, enabled, onFront }: {
+export function ProjectSite({ projectId, services, front, frontError, refreshFront, enabled, onFront, onWebSettings }: {
   projectId: string;
   services: Service[];
   front: Front | null;
   enabled: boolean;
+  frontError: string;
+  refreshFront: () => void;
   onFront: (front: Front) => void;
+  onWebSettings: () => void;
 }) {
   const load = useCallback(() => api.inspectProjectSite(projectId), [projectId]);
   const config = useResource(load, { enabled });
@@ -100,8 +104,12 @@ export function ProjectSite({ projectId, services, front, enabled, onFront }: {
         <section className="project-panel" aria-labelledby="site-config-heading">
           <div className="project-panel-heading">
             <h3 id="site-config-heading">Site configuration</h3>
+            {changed ? <ConfirmAction label="Reload saved configuration" confirmLabel="Discard changes and reload"
+              consequence="Reloading will discard the unsaved edits in this Site tab."
+              disabled={!enabled || busy || config.loading} onConfirm={refreshConfig} /> :
             <button className="btn ghost" type="button" disabled={!enabled || busy || config.loading}
               onClick={refreshConfig}>Reload saved configuration</button>
+            }
           </div>
           {!enabled && <p className="hint">Connect to the engine to edit this site.</p>}
           {config.loading && !config.value && <p className="hint" role="status">Reading site configuration…</p>}
@@ -173,19 +181,25 @@ export function ProjectSite({ projectId, services, front, enabled, onFront }: {
                 ))}
               </div>
               {(published.host.endsWith(".test") || !front?.resolvesLocalhost) &&
-                <p className="hint">This hostname may need a local hosts entry.</p>}
+                <p className="hint">This hostname may need a hosts entry. <button type="button" className="btn ghost" onClick={onWebSettings}>Open Web settings</button></p>}
               {published.routeChanged && <p className="hint">The service port changed. Apply the saved site to route to the current port.</p>}
               {config.value && !matchesPublished && <p className="hint">
                 {saved ? "The saved configuration differs from the published route." : "The published route remains active until you unpublish it."}
               </p>}
             </> : front ? <p className="hint">{saved ? "The saved route is ready to publish." : "Save a site configuration to publish it on the local Apache server."}</p>
-              : <p className="hint">Apache status is unavailable.</p>}
+              : !enabled ? <p className="hint">Connect to the engine to see the published route.</p>
+              : frontError ? <div className="notice" role="alert">
+                <span>Could not load Apache status. {frontError}</span>
+                <button type="button" className="btn" onClick={refreshFront}>Retry Apache status</button>
+              </div> : <p className="hint" role="status">Loading Apache status…</p>}
             {changed && <p className="hint">Save your changes before publishing.</p>}
             <div className="site-actions">
               {publishNeeded && <button className="btn primary" type="button" disabled={!frontReady || changed || !!config.error}
                 onClick={publish}>{published ? "Apply saved site" : "Publish site"}</button>}
-              {published && <button className="btn" type="button" disabled={!frontReady}
-                onClick={() => frontAction(() => api.unpublish(projectId), "Site unpublished.")}>Unpublish</button>}
+              {published && <ConfirmAction key={published.host} label="Unpublish" confirmLabel="Confirm unpublish"
+                consequence={`${published.host} will stop serving. ${(front?.sites.length ?? 0) > 1
+                  ? "Apache restarts its remaining published sites." : "Apache stops when its last site is unpublished."} The saved site configuration stays in the project.`}
+                disabled={!frontReady} onConfirm={() => frontAction(() => api.unpublish(projectId), "Site unpublished.")} />}
             </div>
             {states.front?.error && <p className="action-error" role="alert">{states.front.error}</p>}
             {states.open?.error && <p className="action-error" role="alert">{states.open.error}</p>}
@@ -201,8 +215,7 @@ export function ProjectSite({ projectId, services, front, enabled, onFront }: {
               </dl>
               {front.sites.length > 0 && <>
                 <p className="hint">Changing a publication restarts Apache and briefly interrupts its published sites.</p>
-                <button className="btn" type="button" disabled={!frontReady}
-                  onClick={() => frontAction(api.restartFront, "Apache restarted.")}>Restart Apache</button>
+                <button className="btn" type="button" onClick={onWebSettings}>Manage shared Apache</button>
               </>}
             </>}
           </section>

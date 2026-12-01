@@ -717,3 +717,26 @@ select.input {
     min-height: 44px;
   }
 }
+
+.action-review {
+  min-width: 0;
+  max-width: 100%;
+  display: grid;
+  gap: 8px;
+  text-align: left;
+  white-space: normal;
+}
+
+.action-review .hint {
+  margin: 0;
+}
+
+.action-review-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.project-lifecycle .action-review {
+  max-width: 320px;
+}

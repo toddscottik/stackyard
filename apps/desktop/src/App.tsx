@@ -5,7 +5,7 @@ import { Projects } from "./panels/Projects";
 import { Components } from "./panels/Components";
 import { DatabasesScreen } from "./panels/Databases";
 import { CreateProject } from "./panels/CreateProject";
-import { Settings } from "./panels/Settings";
+import { Settings, type SettingsTab } from "./panels/Settings";
 import { Activity, useActivity } from "./panels/Activity";
 import { recalled, remember } from "./preferences";
 import { useResource } from "./useResource";
@@ -18,7 +18,7 @@ function ResourceNotice({ name, resource }: {
   if (resource.error) {
     return <div className="notice" role="alert">
       <span>Could not load {name}. {resource.error}</span>
-      <button type="button" className="btn" disabled={resource.loading} onClick={resource.refresh}>Retry</button>
+      <button type="button" className="btn" disabled={resource.loading} onClick={resource.refresh}>Retry {name}</button>
     </div>;
   }
   return resource.loading && resource.value === undefined
@@ -28,6 +28,7 @@ function ResourceNotice({ name, resource }: {
 
 export function App() {
   const [section, setSection] = useState<Section>("projects");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("General");
   const [selectedId, setSelectedId] = useState(() => recalled("project"));
   const selection = useRef(selectedId);
   const [workspaceRequest, setWorkspaceRequest] = useState(0);
@@ -80,13 +81,19 @@ export function App() {
   }
 
   const selected = known?.find((project) => project.id === selectedId) ?? null;
+  const inventoryReady = packages.value !== undefined && catalog.value !== undefined && !packages.error && !catalog.error;
+
+  function openSettings(tab: SettingsTab) {
+    setSettingsTab(tab);
+    setSection("settings");
+  }
 
   return (
     <Shell section={section} onSelect={setSection} engineId={enabled ? engineId : null}>
       {!desktop ? <p className="notice" role="status">Open the Stackyard desktop window to reach the engine.</p> : null}
       {desktop && !enabled ? (
         <div className="notice" role="status">
-          <span>{states.connect?.pending ? "Connecting to the engine…" : "Engine offline. Retry to reconnect."}</span>
+          <span>{states.connect?.pending ? "Connecting to the engine…" : "Engine offline. Reconnect to manage this machine."}</span>
           {states.connect?.error ? <span>{states.connect.error}</span> : null}
           <button type="button" className="btn" disabled={states.connect?.pending} onClick={() => void startEngine()}>
             Retry connection
@@ -95,10 +102,10 @@ export function App() {
       ) : null}
       <div hidden={section !== "projects"}>
         {enabled ? <ResourceNotice name="projects" resource={projects} /> : null}
-        {enabled ? <ResourceNotice name="Apache status" resource={front} /> : null}
+        {enabled && selected && <ResourceNotice name="installed components" resource={packages} />}
         <Projects
           projects={known ?? []}
-          loading={enabled && known === undefined && !projects.error}
+          available={known !== undefined}
           selected={selected}
           workspaceRequest={workspaceRequest}
           onSelect={chooseProject}
@@ -114,25 +121,35 @@ export function App() {
           }}
           onProject={updateProject}
           packages={packages.value ?? []}
-          enabled={enabled}
+          packagesReady={packages.value !== undefined && !packages.error}
+          enabled={enabled && !projects.error}
           visible={section === "projects"}
-          front={front.value ?? null}
+          front={front.error ? null : front.value ?? null}
+          frontError={front.error}
+          refreshFront={front.refresh}
           onFront={(value) => front.update(() => value)}
           refreshProjects={projects.refresh}
           activity={activity}
           onActivity={() => setSection("activity")}
           databases={databases.error ? null : databases.value ?? null}
           databaseError={databases.error}
+          databaseLoading={databases.loading}
           onDatabases={(value) => databases.update(() => value)}
           onDatabaseRefresh={databases.refresh}
           onManageDatabaseInstances={() => setSection("databases")}
+          onCreateProject={() => setSection("create")}
+          onManageComponents={() => setSection("components")}
+          onWebSettings={() => openSettings("Web")}
         />
       </div>
       <div hidden={section !== "create"}>
+        {enabled && <ResourceNotice name="installed components" resource={packages} />}
+        {enabled && <ResourceNotice name="component catalog" resource={catalog} />}
         <CreateProject enabled={enabled} packages={packages.value ?? []} catalog={catalog.value ?? []}
-          projects={known ?? []} activity={activity} onGenerated={updateProject} onPackagesChanged={packages.refresh}
-          onOpenProject={(id, tab) => {
-            if (tab) remember(`project-tab.${id}`, tab);
+          inventoryReady={inventoryReady} activity={activity} onGenerated={updateProject} onPackagesChanged={packages.refresh}
+          onActivity={() => setSection("activity")}
+          onOpenProject={(id) => {
+            remember(`project-tab.${id}`, "Overview");
             chooseProject(id);
             setWorkspaceRequest((current) => current + 1);
             setSection("projects");
@@ -143,22 +160,26 @@ export function App() {
         {enabled ? <ResourceNotice name="component catalog" resource={catalog} /> : null}
         {enabled ? <ResourceNotice name="component references" resource={componentUses} /> : null}
         <Components catalog={catalog.value ?? []} packages={packages.value ?? []} desktop={enabled}
+          inventoryReady={inventoryReady}
           visible={section === "components"} engineId={engineId}
           projects={known ?? []} uses={componentUses.error ? undefined : componentUses.value ?? undefined}
           activity={activity} onActivity={() => setSection("activity")}
+          onDataSettings={() => openSettings("Data")}
           onRefresh={() => { packages.refresh(); componentUses.refresh(); projects.refresh(); }} />
       </div>
       <div hidden={section !== "databases"}>
         {enabled ? <ResourceNotice name="databases" resource={databases} /> : null}
         {enabled ? <ResourceNotice name="installed components" resource={packages} /> : null}
+        {enabled ? <ResourceNotice name="component catalog" resource={catalog} /> : null}
         <DatabasesScreen databases={databases.error ? null : databases.value ?? null} packages={packages.value ?? []} catalog={catalog.value ?? []}
-          projects={known ?? []} desktop={enabled} onDatabases={(value) => databases.update(() => value)}
+          projects={known ?? []} desktop={enabled} inventoryReady={inventoryReady} onDatabases={(value) => databases.update(() => value)}
           onInstall={activity.startInstall} onActivity={() => setSection("activity")} onRefresh={refreshPackagesAndDatabases} />
       </div>
-      {section === "activity" ? <Activity controller={activity} /> : null}
+      {section === "activity" ? <Activity controller={activity} onComponents={() => setSection("components")} /> : null}
       <div hidden={section !== "settings"}>
         <Settings desktop={enabled} engineId={engineId} front={front.error ? null : front.value ?? null}
           frontError={front.error} onFront={(value) => front.update(() => value)} refreshFront={front.refresh}
+          tab={settingsTab} onTab={setSettingsTab}
           native={desktop} status={enabled ? probe.value : undefined} onPackagesChanged={refreshPackagesAndDatabases} />
       </div>
     </Shell>

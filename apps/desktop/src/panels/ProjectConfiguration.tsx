@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText, type ConfigDiagnostic, type ConfigDraft, type ConfigForm, type ConfigInspection, type ConfigReview, type Project } from "../api";
+import { ConfirmAction } from "../ConfirmAction";
 
-type Props = { project: Project; enabled: boolean; onProject: (project: Project) => void; onForget: () => void };
+type Props = { project: Project; enabled: boolean; published: boolean; operationActive: boolean;
+  onSite: () => void; onActivity: () => void;
+  onProject: (project: Project) => void; onForget: () => void };
 
 export function ProjectImport({ enabled, onImport }: { enabled: boolean; onImport: (project: Project) => void }) {
   const [root, setRoot] = useState("");
@@ -10,45 +13,48 @@ export function ProjectImport({ enabled, onImport }: { enabled: boolean; onImpor
   const [review, setReview] = useState<ConfigReview | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [failed, setFailed] = useState<"inspect" | "browse" | "preview" | "save" | null>(null);
   const sequence = useRef(0);
   function invalidate() { sequence.current++; setReview(null); setBusy(""); }
   async function inspect(path = root) {
     if (!path.trim() || !enabled) return;
-    invalidate(); const current = ++sequence.current; setBusy("inspect"); setError("");
+    invalidate(); const current = ++sequence.current; setBusy("inspect"); setError(""); setFailed(null);
     try { const result = await api.inspectConfig(path.trim()); if (current === sequence.current) { setInspection(result); setForm(result.form); setRoot(result.root); } }
-    catch (err) { if (current === sequence.current) setError(errorText(err)); }
+    catch (err) { if (current === sequence.current) { setFailed("inspect"); setError(errorText(err)); } }
     finally { if (current === sequence.current) setBusy(""); }
   }
   async function browse() {
-    setBusy("browse"); setError("");
+    setBusy("browse"); setError(""); setFailed(null);
     try { const path = await api.pickProjectParent(); if (path) { setRoot(path); setInspection(null); setForm(null); invalidate(); await inspect(path); } }
-    catch (err) { setError(errorText(err)); }
+    catch (err) { setFailed("browse"); setError(errorText(err)); }
     finally { setBusy(""); }
   }
   function draft(): ConfigDraft | null { return inspection ? { root: inspection.root, revision: inspection.revision, form } : null; }
   async function preview() {
     const value = draft(); if (!value || !enabled) return;
-    const current = ++sequence.current; setBusy("preview"); setError(""); setReview(null);
+    const current = ++sequence.current; setBusy("preview"); setError(""); setFailed(null); setReview(null);
     try { const result = await api.previewConfig(value); if (current === sequence.current) setReview(result); }
-    catch (err) { if (current === sequence.current) setError(errorText(err)); }
+    catch (err) { if (current === sequence.current) { setFailed("preview"); setError(errorText(err)); } }
     finally { if (current === sequence.current) setBusy(""); }
   }
   async function save() {
     const value = draft(); if (!value || !review || !enabled) return;
-    const current = ++sequence.current; setBusy("save"); setError("");
+    const current = ++sequence.current; setBusy("save"); setError(""); setFailed(null);
     try {
       const result = await api.applyConfig(value, review.fingerprint);
       if (current !== sequence.current) return;
       setReview(null); setRoot(""); setInspection(null); setForm(null); onImport(result);
     }
-    catch (err) { if (current === sequence.current) setError(errorText(err)); }
+    catch (err) { if (current === sequence.current) { setFailed("save"); setReview(null); setError(errorText(err)); } }
     finally { if (current === sequence.current) setBusy(""); }
   }
   const reviewOnly = inspection?.existing && !inspection.project_id && !inspection.form;
   return <section className="config-card" aria-label="Import project">
     <p className="hint">Choose a folder. Stackyard inspects its files and shows the evidence behind each suggestion.</p>
     <div className="config-path"><label className="sr-only" htmlFor="import-root">Project folder</label>
-      <input id="import-root" className="input" value={root} disabled={busy !== ""} onChange={e => { setRoot(e.target.value); setInspection(null); setForm(null); invalidate(); }} placeholder="Path to project folder" />
+      <input id="import-root" className="input" value={root} disabled={busy !== ""} onChange={e => {
+        setRoot(e.target.value); setInspection(null); setForm(null); setFailed(null); setError(""); invalidate();
+      }} placeholder="Path to project folder" />
       <button className="btn" type="button" disabled={!enabled || busy !== ""} onClick={() => void browse()}>Browse…</button>
       <button className="btn" type="button" disabled={!enabled || !root.trim() || busy !== ""} onClick={() => void inspect()}>Inspect folder</button>
     </div>
@@ -65,20 +71,26 @@ export function ProjectImport({ enabled, onImport }: { enabled: boolean; onImpor
       </> : null}
     </>}
     {busy === "inspect" || busy === "browse" ? <p role="status" className="hint">{busy === "inspect" ? "Inspecting folder…" : "Opening folder picker…"}</p> : null}
-    {error && <p role="alert" className="action-error">{error}<button className="btn" type="button" onClick={() => void (inspection ? preview() : inspect())}>Retry</button></p>}
+    {error && <div role="alert" className="notice">
+      <span>{failed === "inspect" ? "Could not inspect the project folder." : failed === "browse" ? "Could not open the folder picker."
+        : failed === "preview" ? "Could not preview the import." : "Could not save the import. Preview the changes again."} {error}</span>
+      {failed === "browse" && <button className="btn" type="button" disabled={!enabled || busy !== ""} onClick={() => void browse()}>Retry folder picker</button>}
+    </div>}
   </section>;
 }
 
-export function ProjectConfiguration({ project, enabled, onProject, onForget }: Props) {
+export function ProjectConfiguration({ project, enabled, published, operationActive, onSite, onActivity, onProject, onForget }: Props) {
   const [inspection, setInspection] = useState<ConfigInspection | null>(null);
   const [form, setForm] = useState<ConfigForm | null>(null);
   const [review, setReview] = useState<ConfigReview | null>(null);
   const [busy, setBusy] = useState(""); const [error, setError] = useState(""); const [confirm, setConfirm] = useState(false);
   const sequence = useRef(0);
-  const canForget = !project.services.some(s => ["starting", "running", "orphaned"].includes(s.state) || s.pid !== null);
+  const active = project.services.some(s => ["starting", "stopping", "running", "orphaned"].includes(s.state) || s.pid !== null);
+  const canChange = !active && !published && !operationActive;
+  const dirty = Boolean(form && inspection?.form && JSON.stringify(form) !== JSON.stringify(inspection.form));
   function invalidate() { sequence.current++; setReview(null); setBusy(""); }
   async function reload() {
-    if (!enabled) return;
+    if (!enabled || !canChange) return;
     const current = ++sequence.current; setBusy("reload"); setError(""); setReview(null);
     try {
       const fresh = await api.reloadProject(project.id);
@@ -87,14 +99,14 @@ export function ProjectConfiguration({ project, enabled, onProject, onForget }: 
       const inspected = await api.inspectConfig(project.root);
       if (current === sequence.current) { setInspection(inspected); setForm(inspected.form); }
     }
-    catch (err) { if (current === sequence.current) setError(errorText(err)); }
+    catch (err) { if (current === sequence.current) setError("Could not reload " + project.name + ". " + errorText(err)); }
     finally { if (current === sequence.current) setBusy(""); }
   }
   async function inspectOnly() {
     if (!enabled) return;
     const current = ++sequence.current; setBusy("inspect"); setError("");
     try { const inspected = await api.inspectConfig(project.root); if (current === sequence.current) { setInspection(inspected); setForm(inspected.form); } }
-    catch (err) { if (current === sequence.current) setError(errorText(err)); }
+    catch (err) { if (current === sequence.current) setError("Could not read the project manifest. " + errorText(err)); }
     finally { if (current === sequence.current) setBusy(""); }
   }
   useEffect(() => { void inspectOnly(); return () => { sequence.current++; }; }, [project.id, enabled]);
@@ -102,51 +114,66 @@ export function ProjectConfiguration({ project, enabled, onProject, onForget }: 
     if (!inspection || !form || !enabled) return;
     const current = ++sequence.current; setBusy("preview"); setReview(null); setError("");
     try { const result = await api.previewConfig({ root: inspection.root, revision: inspection.revision, form }); if (current === sequence.current) setReview(result); }
-    catch (err) { if (current === sequence.current) setError(errorText(err)); }
+    catch (err) { if (current === sequence.current) setError("Could not preview configuration changes. " + errorText(err)); }
     finally { if (current === sequence.current) setBusy(""); }
   }
   async function save() {
-    if (!inspection || !form || !review || !enabled) return;
+    if (!inspection || !form || !review || !enabled || !canChange) return;
     const current = ++sequence.current; setBusy("save"); setError("");
+    let applied = false;
     try {
       const result = await api.applyConfig({ root: inspection.root, revision: inspection.revision, form }, review.fingerprint);
       if (current !== sequence.current) return;
+      applied = true;
       onProject(result); setReview(null);
       const refreshed = await api.inspectConfig(project.root);
       if (current === sequence.current) { setInspection(refreshed); setForm(refreshed.form); }
     }
-    catch (err) { if (current === sequence.current) setError(errorText(err)); }
+    catch (err) { if (current === sequence.current) {
+      setReview(null);
+      setError((applied ? "Configuration saved. Reload to read the new manifest. " : "Could not save the configuration. ") + errorText(err));
+    } }
     finally { if (current === sequence.current) setBusy(""); }
   }
   async function forget() {
-    if (!canForget || !confirm || !enabled) return;
+    if (!canChange || !confirm || !enabled) return;
     setBusy("forget"); setError("");
     try { await api.forgetProject(project.id); onForget(); }
-    catch (err) { setError(errorText(err)); setConfirm(false); }
+    catch (err) { setError("Could not forget " + project.name + ". " + errorText(err)); setConfirm(false); }
     finally { setBusy(""); }
   }
   async function openEditor() {
     setBusy("editor"); setError("");
     try { await api.openProject(project.id, "editor", ""); }
-    catch (err) { setError(errorText(err)); }
+    catch (err) { setError("Could not open the project editor. " + errorText(err)); }
     finally { setBusy(""); }
   }
   return <section className="config-card" aria-label="Project configuration">
     <h3>Configuration</h3>
-    <div className="row"><button type="button" className="btn" disabled={!enabled || busy !== ""} onClick={() => void openEditor()}>Open in editor</button>
-      <button type="button" className="btn" disabled={!enabled || busy !== ""} onClick={() => void reload()}>Reload configuration</button></div>
-    {inspection?.form && form ? <><Evidence items={inspection.evidence} /><Diagnostics items={inspection.diagnostics} />
+    <div className="row"><button type="button" className="btn" disabled={!enabled || busy !== ""} onClick={() => void openEditor()}>Open manifest folder in editor</button>
+      {dirty ? <ConfirmAction label="Reload configuration" confirmLabel="Discard edits and reload"
+        consequence={`Reloading will discard unsaved configuration edits for ${project.name}.`} disabled={!enabled || busy !== "" || !canChange}
+        onConfirm={() => void reload()} /> :
+        <button type="button" className="btn" disabled={!enabled || busy !== "" || !canChange} onClick={() => void reload()}>Reload configuration</button>}
+    </div>
+    {active && <p className="hint">Stop all services for {project.name} before saving, reloading, or forgetting its configuration.</p>}
+    {published && <p className="hint">Unpublish this project’s route in <button type="button" className="btn ghost" onClick={onSite}>Site</button> before changing its registration.</p>}
+    {operationActive && <p className="hint">Wait for this project’s tasks to finish in <button type="button" className="btn ghost" onClick={onActivity}>Activity</button>.</p>}
+    {inspection && <Diagnostics items={inspection.diagnostics} />}
+    {inspection?.form && form ? <><Evidence items={inspection.evidence} />
       <fieldset disabled={busy !== ""} className="config-controls"><ConfigEditor form={form} registered original={inspection.form} onChange={next => { setForm(next); invalidate(); }} /></fieldset>
       <button type="button" className="btn primary" disabled={!enabled || busy !== ""} onClick={() => void preview()}>Preview changes</button>
-      {review && <Review review={review} enabled={enabled} saving={busy === "save"} onSave={save} label="Save configuration" />}
-    </> : inspection && <p className="hint">This project has legacy or unsupported configuration. Open it in your editor; reload after saving.</p>}
-    {busy && <p role="status" className="hint">{busy === "reload" ? "Reloading configuration…" : busy === "save" ? "Saving configuration…" : "Forgetting project…"}</p>}
-    {error && <p role="alert" className="action-error">{error}<button type="button" className="btn" onClick={() => void reload()}>Retry</button></p>}
+      {review && <Review review={review} enabled={enabled && canChange} saving={busy === "save"} onSave={save} label="Save configuration" />}
+    </> : inspection && <p className="hint">Open the manifest folder in your editor to repair or change this configuration, then reload it.</p>}
+    {busy && <p role="status" className="hint">{{
+      inspect: "Reading the project manifest…", reload: "Reloading configuration…", preview: "Preparing a preview…",
+      save: "Saving configuration…", forget: "Forgetting project…", editor: "Opening the project editor…",
+    }[busy]}</p>}
+    {error && <p role="alert" className="action-error">{error}</p>}
     <div className="config-danger"><h4>Forget project</h4><p className="hint">Detaches this project from Stackyard. Source files, secrets, and database data remain on disk.</p>
-      {!canForget && <p className="hint">Stop all project services before forgetting it.</p>}
-      {!confirm ? <button type="button" className="btn danger" disabled={!enabled || busy !== "" || !canForget} onClick={() => setConfirm(true)}>Forget project…</button> :
+      {!confirm ? <button type="button" className="btn danger" disabled={!enabled || busy !== "" || !canChange} onClick={() => setConfirm(true)}>Forget project…</button> :
         <div className="row"><span role="alert">Forget {project.name}? Files and database data will be preserved.</span>
-          <button type="button" className="btn danger" disabled={!enabled || busy !== "" || !canForget} onClick={() => void forget()}>Confirm forget</button>
+          <button type="button" className="btn danger" disabled={!enabled || busy !== "" || !canChange} onClick={() => void forget()}>Confirm forget</button>
           <button type="button" className="btn" disabled={busy !== ""} onClick={() => setConfirm(false)}>Cancel</button></div>}
     </div>
   </section>;

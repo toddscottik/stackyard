@@ -8,6 +8,7 @@ import { SettingsAbout } from "./SettingsAbout";
 import "./settings.css";
 
 const tabs = ["General", "Web", "Data", "About"] as const;
+export type SettingsTab = typeof tabs[number];
 
 async function loadSettings() {
   const [name, editor, background] = await Promise.all([
@@ -28,6 +29,8 @@ export function Settings({
   native,
   status,
   onPackagesChanged,
+  tab,
+  onTab,
 }: {
   desktop: boolean;
   engineId: number | null;
@@ -38,15 +41,16 @@ export function Settings({
   native: boolean;
   status: Status | undefined;
   onPackagesChanged: () => void;
+  tab: SettingsTab;
+  onTab: (tab: SettingsTab) => void;
 }) {
-  const [tab, setTab] = useState<typeof tabs[number]>("General");
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   return <>
     <div className="workspace-tabs" role="tablist" aria-label="Settings sections">
       {tabs.map((item, index) => (
         <button key={item} id={`settings-tab-${item}`} ref={(button) => { buttons.current[index] = button; }}
           type="button" role="tab" aria-selected={tab === item} aria-controls={`settings-panel-${item}`}
-          tabIndex={tab === item ? 0 : -1} onClick={() => setTab(item)}
+          tabIndex={tab === item ? 0 : -1} onClick={() => onTab(item)}
           onKeyDown={(event) => {
             const keys: Record<string, number> = {
               ArrowLeft: (index - 1 + tabs.length) % tabs.length,
@@ -57,7 +61,7 @@ export function Settings({
             const target = keys[event.key];
             if (target === undefined) return;
             event.preventDefault();
-            setTab(tabs[target]);
+            onTab(tabs[target]);
             buttons.current[target]?.focus();
           }}>{item}</button>
       ))}
@@ -171,7 +175,7 @@ function GeneralSettings({
             Save
           </button>
           {saved ? <span className="hint">Saved</span> : null}
-          {states.save?.error ? <span className="action-error" role="alert">{states.save.error}</span> : null}
+          {states.save?.error ? <span className="action-error" role="alert">Could not save all settings. {states.save.error} Use Save to retry.</span> : null}
         </div>
       </form>
     </>

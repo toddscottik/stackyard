@@ -20,6 +20,7 @@ export function Logs({
   const [paused, setPaused] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [readSelection, setReadSelection] = useState("");
   const { states, run } = useAction();
   const cursor = useRef<{ offset: number; generation: string | null }>({ offset: 0, generation: null });
   const inFlight = useRef(false);
@@ -32,6 +33,7 @@ export function Logs({
     cursor.current = { offset: 0, generation: null };
     setText("");
     setError("");
+    setReadSelection("");
   }, [projectId, selection]);
 
   useEffect(() => {
@@ -68,6 +70,7 @@ export function Logs({
         );
         if (!current()) return;
         cursor.current = { offset: chunk.nextOffset, generation: chunk.generation };
+        setReadSelection(selection);
         setText((previous) => {
           const combined = chunk.reset ? chunk.text : previous + chunk.text;
           return combined.length > MAX_OUTPUT_CHARS ? combined.slice(-MAX_OUTPUT_CHARS) : combined;
@@ -109,17 +112,24 @@ export function Logs({
             {services.map((service) => <option key={service.id} value={service.id}>{service.id}</option>)}
           </select>
         </div>
-        <button type="button" className="btn" disabled={!selection} onClick={() => setPaused((value) => !value)}>
+        <button type="button" className="btn" disabled={!enabled || !selection} onClick={() => setPaused((value) => !value)}>
           {paused ? "Resume following" : "Pause following"}
         </button>
         <button type="button" className="btn" disabled={!enabled || states.folder?.pending}
           onClick={() => void run("folder", () => api.openProject(projectId, "log_folder"))}>Open log folder</button>
       </div>
       {states.folder?.error ? <p className="action-error" role="alert">{states.folder.error}</p> : null}
-      <p className="hint">{selected ? `${selected.runtime || "service"} · ${selected.state}` : "Select a service to read its output."}{loading ? " · Updating…" : ""}</p>
+      {selected && <p className="hint">{selected.runtime || "service"} · {selected.state}</p>}
       {text && <p className="hint">Application output can contain credentials. Review it before sharing.</p>}
-      {error ? <p className="error" role="alert">Log read failed: {error}. Retrying…</p> : null}
-      {text ? <pre ref={outputRef} className="output" tabIndex={0} aria-label={`${selection} service log`}>{text}</pre> : <p className="empty">No log output yet for {selection || "this project"}.</p>}
+      {error && enabled && !paused ? <p className="error" role="alert">Could not read logs for {selection}. {error} Retrying…</p> : null}
+      {selection && (loading || readSelection !== selection) && enabled && !paused && !text && !error &&
+        <p className="hint" role="status">Reading logs for {selection}…</p>}
+      {!enabled && <p className="hint">Reconnect to the engine to follow logs.</p>}
+      {paused && enabled && <p className="hint">Following is paused. Resume following to read new output.</p>}
+      {text ? <pre ref={outputRef} className="output" tabIndex={0} aria-label={`${selection} service log`}>{text}</pre> :
+        enabled && !paused && !loading && !error && (!selection || readSelection === selection) && <p className="empty">{selected
+          ? selected.state === "stopped" ? `Start the project to capture output from ${selection}.` : `${selection} has produced no output yet.`
+          : "This project has no services to log."}</p>}
     </section>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api, errorText, type CatalogItem, type Installed, type Project, type RecipeInfo, type CreatePlan, type CreateRequest, type ComponentChoice } from "../api";
+import { api, errorText, type CatalogItem, type Installed, type Project, type CreatePlan, type CreateRequest, type ComponentChoice } from "../api";
+import { useResource } from "../useResource";
 import type { ActivityController } from "./Activity";
 import "./create-project.css";
 
@@ -7,11 +8,12 @@ type Props = {
   enabled: boolean;
   packages: Installed[];
   catalog: CatalogItem[];
-  projects: Project[];
+  inventoryReady: boolean;
   activity: ActivityController;
   onGenerated: (project: Project) => void;
   onPackagesChanged: () => void;
-  onOpenProject: (id: string, tab?: "Logs") => void;
+  onOpenProject: (id: string) => void;
+  onActivity: () => void;
 };
 
 type Step = "details" | "runtime" | "review" | "progress" | "ready";
@@ -25,8 +27,9 @@ function validProjectName(value: string) {
   return slugPattern.test(name) && !reserved;
 }
 
-export function CreateProject({ enabled, packages, catalog, projects, activity, onGenerated, onPackagesChanged, onOpenProject }: Props) {
-  const [recipes, setRecipes] = useState<RecipeInfo[]>([]);
+export function CreateProject({ enabled, packages, catalog, inventoryReady, activity, onGenerated, onPackagesChanged, onOpenProject, onActivity }: Props) {
+  const starterCatalog = useResource(api.recipes, { enabled });
+  const recipes = starterCatalog.error ? [] : starterCatalog.value ?? [];
   const [recipeId, setRecipeId] = useState("");
   const [parent, setParent] = useState("");
   const [name, setName] = useState("");
@@ -66,12 +69,6 @@ export function CreateProject({ enabled, packages, catalog, projects, activity, 
   const running = taskId ? activity.entries.find((entry) => entry.id === taskId) : undefined;
   const busyTask = running?.state === "running";
   const draftLocked = Boolean(busy) || busyTask;
-  const currentProject = created ? projects.find((item) => item.id === created.id) ?? created : null;
-  const httpService = currentProject?.services.find((service) => service.endpoint?.protocol === "http" &&
-    service.endpoint.resolvedPort !== null && service.endpoint.resolvedPort !== undefined);
-  const projectStarting = currentProject?.services.some((service) => service.state === "starting") ?? false;
-  const projectRunning = currentProject?.services.some((service) => service.state === "running") ?? false;
-  const projectFailed = currentProject?.services.some((service) => ["failed", "invalid", "orphaned"].includes(service.state)) ?? false;
   const managerOptions = [
     ...packages.filter((item) => item.name === "pnpm" && item.version.replace(/^v/, "") === "12.16.1")
       .map((item) => ({ key: `installed:${item.id}`, choice: { kind: "installed", id: item.id } as const, label: `Recorded · ${item.version} · ${item.source}` })),
@@ -82,12 +79,9 @@ export function CreateProject({ enabled, packages, catalog, projects, activity, 
   const planDownloads = plan?.downloads ?? [];
 
   useEffect(() => {
-    let active = true;
-    if (!enabled) return;
-    void api.recipes().then((result) => { if (active) { setRecipes(result); setRecipeId((id) => id || result[0]?.id || ""); } })
-      .catch((err) => { if (active) setError(errorText(err)); });
-    return () => { active = false; };
-  }, [enabled]);
+    const starters = starterCatalog.value;
+    if (starters?.length) setRecipeId((id) => starters.some((recipe) => recipe.id === id) ? id : starters[0].id);
+  }, [starterCatalog.value]);
 
   useEffect(() => {
     if (!running || running.state === "running" || handled.current === running.id) return;
@@ -103,23 +97,10 @@ export function CreateProject({ enabled, packages, catalog, projects, activity, 
       void showGenerated(plan.request.name);
     } else if (taskKind === "install") {
       setDependenciesInstalled(true);
-      setNotice("Dependencies are installed. Start the project when ready.");
+      setNotice("Dependencies are installed. Open the project to start its services.");
       setStep("ready");
     }
   }, [running?.state, running?.message, running?.id, taskKind, plan, created, onGenerated, onPackagesChanged]);
-
-  useEffect(() => {
-    if (projectRunning) {
-      setError("");
-      setNotice("Project is running. Open its URL or logs from here.");
-    } else if (projectStarting) {
-      setNotice("Project is starting. Its status will update here.");
-    } else if (projectFailed && currentProject) {
-      const detail = currentProject.services.find((service) => ["failed", "invalid", "orphaned"].includes(service.state))?.detail;
-      setError(detail || "The project service failed to start. Check its logs, correct the issue, then retry Start.");
-      setNotice("Startup did not complete. Review the service status and try again.");
-    }
-  }, [projectRunning, projectStarting, projectFailed, currentProject]);
 
   const tool: ComponentChoice | null = manager === "pnpm" ? selectedTool?.choice ?? null : null;
   const requests: CreateRequest | null = selectedRecipe && selectedManager && selectedRuntime && (manager !== "pnpm" || tool)
@@ -153,7 +134,7 @@ export function CreateProject({ enabled, packages, catalog, projects, activity, 
     finally { setBusy(""); }
   }
   async function review() {
-    if (!enabled || !requests || !validName || !parent.trim()) return;
+    if (!enabled || !inventoryReady || !requests || !validName || !parent.trim()) return;
     setBusy("plan"); setError("");
     try { setPlan(await api.planCreate(requests)); setStep("review"); }
     catch (err) { setError(`Could not prepare this project: ${errorText(err)}`); }
@@ -179,36 +160,12 @@ export function CreateProject({ enabled, packages, catalog, projects, activity, 
     finally { setBusy(""); }
   }
   async function installDependencies() {
-    if (!currentProject || !enabled || busy || busyTask) return;
-    const scope = currentProject.scopes.find((item) => item.manager === selectedManager) ?? currentProject.scopes[0];
+    if (!created || !enabled || busy || busyTask) return;
+    const scope = created.scopes.find((item) => item.manager === selectedManager) ?? created.scopes[0];
     if (!scope) { setError("Project was created without a dependency scope. Open its configuration before installing."); return; }
     setBusy("install"); setError("");
-    try { const task = await activity.startScopedInstall(currentProject.id, scope.id); setTaskId(task.id); setTaskKind("install"); setStep("progress"); }
+    try { const task = await activity.startScopedInstall(created.id, scope.id); setTaskId(task.id); setTaskKind("install"); setStep("progress"); }
     catch (err) { setError(`Could not start dependency installation: ${errorText(err)}`); }
-    finally { setBusy(""); }
-  }
-  async function startProject() {
-    if (!currentProject || busy || projectStarting || projectRunning) return;
-    setBusy("start"); setError("");
-    try {
-      const project = await api.startProject(currentProject.id);
-      onGenerated(project); setCreated(project);
-      if (project.services.some((service) => service.state === "running")) setNotice("Project is running. Open its URL or logs from here.");
-      else if (project.services.some((service) => service.state === "starting")) setNotice("Project start requested. Waiting for service readiness…");
-      else if (project.services.some((service) => ["failed", "invalid", "orphaned"].includes(service.state))) {
-        const detail = project.services.find((service) => ["failed", "invalid", "orphaned"].includes(service.state))?.detail;
-        setError(detail || "The project service failed to start. Check its logs, correct the issue, then retry Start.");
-        setNotice("Startup did not complete. Review the service status and try again.");
-      } else setNotice("Start was accepted. The project status will update here.");
-    }
-    catch (err) { setError(`Could not start the project: ${errorText(err)}`); }
-    finally { setBusy(""); }
-  }
-  async function open(action: "url" | "folder" | "editor") {
-    if (!currentProject || busy || (action === "url" && (!projectRunning || !httpService))) return;
-    setBusy(action); setError("");
-    try { await api.openProject(currentProject.id, action, action === "url" ? httpService?.id ?? "" : ""); }
-    catch (err) { setError(`Could not open ${action}: ${errorText(err)}`); }
     finally { setBusy(""); }
   }
   function edit(next: () => void) {
@@ -217,10 +174,19 @@ export function CreateProject({ enabled, packages, catalog, projects, activity, 
     if (running && running.state !== "running") { setTaskId(""); setTaskKind(""); }
   }
 
+  const reviewBlocker = !enabled ? "Connect to the engine to review a starter."
+    : !inventoryReady ? "Load the component inventory before reviewing the project."
+    : !parent.trim() ? "Choose a parent folder."
+    : !validName ? "Enter a valid project folder name."
+    : !selectedRecipe ? "Choose a starter."
+    : !selectedRuntime ? "Choose or record a runtime."
+    : !selectedManager ? "Choose a package manager."
+    : !requests ? "Choose an available executable for the selected package manager."
+    : "";
+
   return <section className="create-project" aria-labelledby="create-project-heading">
-    <p className="finding">Create a runnable starter with a reviewed file plan. Generated source and dependency installation are separate steps.</p>
-    <div className="create-heading"><div><h2 id="create-project-heading">New project</h2><p className="hint">Choose a location, starter, and compatible tools.</p></div>
-      <span className="create-step">{step === "details" ? "1 · Project" : step === "runtime" ? "2 · Runtime" : step === "review" ? "3 · Review" : step === "progress" ? "Working" : "Ready"}</span></div>
+    <div className="create-heading"><div><h2 id="create-project-heading">New project</h2>
+      <p className="hint">Review the starter files before generating the project.</p></div></div>
     {step !== "ready" && <div className="create-review-stack">
       <section className="create-card" aria-labelledby="create-location-heading">
         <h3 id="create-location-heading">Location and starter</h3>
@@ -231,10 +197,15 @@ export function CreateProject({ enabled, packages, catalog, projects, activity, 
         <div className="create-two-fields">
           <div className="field"><label htmlFor="create-name">Project folder name</label><input id="create-name" className="input" value={name} disabled={draftLocked} onChange={(event) => edit(() => setName(event.target.value))} autoComplete="off" aria-invalid={Boolean(name) && !validName} aria-describedby="create-name-help" />
             <span id="create-name-help" className="meta">Use 1–48 lowercase letters, numbers, or hyphens. Start with a letter. Device names and default are reserved.</span></div>
-          <div className="field"><label htmlFor="create-recipe">Starter</label><select id="create-recipe" className="input" value={recipeId} disabled={draftLocked} onChange={(event) => edit(() => { setRecipeId(event.target.value); setManager(""); setRuntimeChoice(""); })}>
+          <div className="field"><label htmlFor="create-recipe">Starter</label><select id="create-recipe" className="input" value={selectedRecipe?.id ?? ""} disabled={draftLocked || !recipes.length} onChange={(event) => edit(() => { setRecipeId(event.target.value); setManager(""); setRuntimeChoice(""); })}>
+            {!recipes.length && <option value="">{starterCatalog.loading ? "Loading starters…" : "No starters available"}</option>}
             {[...new Map(recipes.map((recipe) => [recipe.id, recipe])).values()].map((recipe) => <option key={recipe.id} value={recipe.id}>{recipe.title}</option>)}
           </select></div>
         </div>
+        {starterCatalog.error && <div className="notice" role="alert">
+          <span>Could not load starters. {starterCatalog.error}</span>
+          <button type="button" className="btn" disabled={!enabled || starterCatalog.loading} onClick={starterCatalog.refresh}>Retry starters</button>
+        </div>}
         {selectedRecipe && <p className="meta">{recipeRuntimeLabel(selectedRecipe.runtime)} · recipe v{selectedRecipe.version} · {recipeReadiness}. Recipe target support describes recorded evidence, not a guarantee for this machine.</p>}
         {target && <p className="create-target"><span className="meta">Target</span><code className="mono">{target}</code></p>}
       </section>
@@ -250,6 +221,8 @@ export function CreateProject({ enabled, packages, catalog, projects, activity, 
             <option value="">Choose package manager</option>{recipeManagers.map((item) => <option key={item} value={item}>{item}{item === "pnpm" ? " · 12.16.1 pinned" : ""}</option>)}
           </select></div>
         </div>
+        {inventoryReady && selectedRecipe && !runtimePackages.length && !runtimeCatalog.length &&
+          <p className="hint">Record an existing {recipeRuntimeLabel(runtimeRole)} runtime below to use this starter.</p>}
         {selectedRuntime && <p className="meta">Selected {selectedRuntime.version} · {selectedRuntime.target}</p>}
         {manager === "pnpm" && (managerOptions.length ? <div className="field">
           <label htmlFor="create-tool">pnpm 12.16.1 executable</label>
@@ -258,7 +231,7 @@ export function CreateProject({ enabled, packages, catalog, projects, activity, 
             {managerOptions.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
           </select>
         </div> : <p className="hint">pnpm 12.16.1 is required for this starter. No compatible executable is recorded or published for this machine.</p>)}
-        <details className="create-existing"><summary>Record an existing runtime executable</summary><div className="field"><label htmlFor="create-existing-path">Absolute executable path</label><input id="create-existing-path" className="input mono" value={existingPath} disabled={draftLocked} onChange={(event) => edit(() => setExistingPath(event.target.value))} placeholder={runtimeRole === "node" ? "C:\\…\\node.exe" : "C:\\…\\python.exe"} /></div>
+        <details className="create-existing"><summary>Record an existing runtime executable</summary><div className="field"><label htmlFor="create-existing-path">Absolute executable path</label><input id="create-existing-path" className="input mono" value={existingPath} disabled={draftLocked} onChange={(event) => edit(() => setExistingPath(event.target.value))} placeholder="Path to the runtime executable" /></div>
           <button type="button" className="btn" disabled={!enabled || !existingPath.trim() || draftLocked} onClick={() => void recordExisting()}>{busy === "existing" ? "Recording…" : "Record existing runtime"}</button></details>
       </section>
       <section className="create-card" aria-labelledby="create-review-heading">
@@ -269,16 +242,16 @@ export function CreateProject({ enabled, packages, catalog, projects, activity, 
           <h4>Downloads</h4>{planDownloads.length ? <ul className="create-list">{planDownloads.map((item) => <li key={item.id}>{item.name} {item.version} · {item.target}</li>)}</ul> : <p className="meta">No runtime downloads in this plan.</p>}
           <h4>Commands (argument arrays)</h4><div className="create-commands"><p><strong>Install</strong><code className="mono">{JSON.stringify(plan.install_command)}</code></p><p><strong>Launch</strong><code className="mono">{JSON.stringify(plan.launch_command)}</code></p></div>
           {plan.notes.map((item, index) => <p className="hint" key={index}>{item}</p>)}
-        </> : <p className="meta">Set the parent folder, valid project name, runtime and package manager to preview the exact files and commands.</p>}
+        </> : <p className="hint">{reviewBlocker || "Review the project to see its exact files and commands."}</p>}
         <div className="row create-actions">
           {step === "review" ? <><button type="button" className="btn" disabled={draftLocked} onClick={() => setStep("runtime")}>Back to edit</button><button type="button" className="btn primary" disabled={!enabled || !plan || draftLocked} onClick={() => void generate()}>{busy === "generate" ? "Starting…" : "Generate project"}</button></>
-            : <button type="button" className="btn primary" disabled={!enabled || !validName || !parent.trim() || !requests || Boolean(busy) || busyTask} onClick={() => void review()}>{busy === "plan" ? "Preparing review…" : "Review project"}</button>}
+            : <button type="button" className="btn primary" disabled={Boolean(reviewBlocker) || draftLocked} onClick={() => void review()}>{busy === "plan" ? "Preparing review…" : "Review project"}</button>}
         </div>
       </section>
     </div>}
     {step === "progress" && <section className="create-card" aria-live="polite"><h3>{taskKind === "generate" ? "Generating source" : "Installing dependencies"}</h3>
       {running ? <><p className="meta"><span className="mono">{running.id}</span> · {running.state}</p><p>{running.message}</p></> : <p role="status">Submitting the task…</p>}
-      {busyTask && running && <button type="button" className="btn" disabled={!enabled} onClick={() => void activity.cancel(running.id)}>Cancel task</button>}
+      {busyTask && running && <button type="button" className="btn" disabled={!enabled || running.cancelling} onClick={() => void activity.cancel(running.id)}>{running.cancelling ? "Cancelling…" : "Cancel task"}</button>}
       {running && running.state !== "running" && running.state !== "succeeded" && taskKind === "generate" && plan &&
         <><button type="button" className="btn" disabled={!enabled || Boolean(busy)} onClick={() => void generate()}>Retry generation</button><button type="button" className="btn" disabled={Boolean(busy)} onClick={() => edit(() => {})}>Edit project details</button></>}
       {running && running.state !== "running" && running.state !== "succeeded" && taskKind === "install" && created &&
@@ -286,19 +259,26 @@ export function CreateProject({ enabled, packages, catalog, projects, activity, 
       {running?.state === "succeeded" && taskKind === "generate" && plan && error &&
         <button type="button" className="btn" disabled={!enabled || Boolean(busy)} onClick={() => void showGenerated(plan.request.name)}>Retry project lookup</button>}
       {error && <p role="alert" className="action-error">{error}</p>}
-      {taskId && <button type="button" className="btn" onClick={() => activity.refresh()}>Refresh activity</button>}
+      {activity.error && <div className="notice" role="alert">
+        <span>Could not refresh the task. {activity.error}</span>
+        <button type="button" className="btn" disabled={!enabled} onClick={activity.refresh}>Retry task status</button>
+      </div>}
+      {taskId && <button type="button" className="btn ghost" onClick={onActivity}>View activity</button>}
     </section>}
-    {step === "ready" && <section className="create-card" aria-labelledby="create-ready-heading"><h3 id="create-ready-heading">{currentProject?.name ?? name} is ready to continue</h3>
-      {notice && <p role="status">{notice}</p>}{currentProject && <p className="path mono">{currentProject.root}</p>}
+    {step === "ready" && created && <section className="create-card" aria-labelledby="create-ready-heading">
+      <h3 id="create-ready-heading">{created.name} was created</h3>
+      {notice && <p role="status">{notice}</p>}
+      <p className="path mono">{created.root}</p>
       {error && <p role="alert" className="action-error">{error}</p>}
       <div className="row create-actions">
-        {currentProject && !dependenciesInstalled && <button type="button" className="btn primary" disabled={!enabled || draftLocked} onClick={() => void installDependencies()}>{busy === "install" ? "Starting…" : "Install dependencies"}</button>}
-        {currentProject && dependenciesInstalled && !projectRunning && <button type="button" className="btn primary" disabled={!enabled || draftLocked || projectStarting} onClick={() => void startProject()}>{projectStarting || busy === "start" ? "Starting…" : projectFailed ? "Retry start" : "Start project"}</button>}
-        {currentProject && <><button type="button" className="btn" disabled={!enabled || draftLocked || !httpService || !projectRunning} onClick={() => void open("url")}>Open URL</button><button type="button" className="btn" onClick={() => onOpenProject(currentProject.id, "Logs")}>Open logs</button><button type="button" className="btn" disabled={!enabled || draftLocked} onClick={() => void open("folder")}>Open folder</button></>}
+        {!dependenciesInstalled && <button type="button" className="btn primary" disabled={!enabled || draftLocked}
+          onClick={() => void installDependencies()}>{busy === "install" ? "Starting…" : "Install dependencies"}</button>}
+        <button type="button" className={dependenciesInstalled ? "btn primary" : "btn"}
+          disabled={draftLocked} onClick={() => onOpenProject(created.id)}>Open project</button>
         <button type="button" className="btn" disabled={draftLocked} onClick={() => { setStep("details"); setPlan(null); setCreated(null); setDependenciesInstalled(false); setTaskId(""); setTaskKind(""); setNotice(""); setError(""); setName(""); }}>Create another</button>
       </div>
     </section>}
-    {error && step !== "progress" && <p role="alert" className="action-error create-error">{error}</p>}
+    {error && step !== "progress" && step !== "ready" && <p role="alert" className="action-error create-error">{error}</p>}
     {notice && step !== "ready" && <p role="status" className="hint">{notice}</p>}
   </section>;
 }

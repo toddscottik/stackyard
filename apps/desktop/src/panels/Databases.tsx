@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type CatalogItem, type Installed, type Databases, type DbCreatePlan, type Project } from "../api";
 import { useAction } from "../useAction";
+import { ConfirmAction } from "../ConfirmAction";
 import "./databases.css";
 
 export function databaseEngineName(engine: string) {
@@ -13,13 +14,14 @@ export function databasePort(input: string, maximum = 65535) {
 }
 
 export function DatabasesScreen({
-  databases, packages, catalog, projects, desktop, onDatabases, onInstall, onActivity, onRefresh,
+  databases, packages, catalog, projects, desktop, inventoryReady, onDatabases, onInstall, onActivity, onRefresh,
 }: {
   databases: Databases | null;
   packages: Installed[];
   catalog: CatalogItem[];
   projects: Project[];
   desktop: boolean;
+  inventoryReady: boolean;
   onDatabases: (view: Databases) => void;
   onInstall: (item: CatalogItem) => Promise<void>;
   onActivity: () => void;
@@ -29,7 +31,6 @@ export function DatabasesScreen({
   const [packageId, setPackageId] = useState("");
   const [port, setPort] = useState("");
   const [plan, setPlan] = useState<DbCreatePlan | null>(null);
-  const [confirmStop, setConfirmStop] = useState("");
   const [result, setResult] = useState("");
   const instances = databases?.instances ?? [];
   const running = instances.filter((instance) => instance.state === "running").length;
@@ -60,7 +61,7 @@ export function DatabasesScreen({
     <div className="pair database-layout">
       <section className="pane" aria-labelledby="database-instances">
         <h2 id="database-instances">Managed instances</h2>
-        {databases && instances.length === 0 && <p className="empty">No managed MySQL or PostgreSQL instances.</p>}
+        {databases && instances.length === 0 && <p className="empty">Create a MySQL or PostgreSQL instance to connect a project.</p>}
         <ul className="slips">
           {instances.map((instance) => {
             const pkg = installed.find((item) => item.id === instance.packageId);
@@ -79,18 +80,14 @@ export function DatabasesScreen({
               {instance.packageId && !pkg && <p className="hint">Server package <span className="mono">{instance.packageId}</span></p>}
               <p className="hint">{ownerNames.length ? `Used by ${ownerNames.join(", ")}.` : "No projects connected."}</p>
               <div className="row">
-                {instance.state !== "running" ? (
+                {instance.state !== "running" && instance.state !== "orphaned" ? (
                   <button type="button" className="btn" disabled={disabled}
-                    aria-label={`Start ${instance.id}`} onClick={() => change(() => api.startDatabase(instance.id))}>Start</button>
-                ) : confirmStop === instance.id ? <>
-                  <p className="hint database-stop-impact">Stopping disconnects {ownerNames.join(", ")} until the instance starts again.</p>
-                  <button type="button" className="btn" disabled={disabled} onClick={() => {
-                    setConfirmStop("");
-                    change(() => api.stopDatabase(instance.id));
-                  }}>Confirm stop</button>
-                  <button type="button" className="btn ghost" disabled={pending} onClick={() => setConfirmStop("")}>Cancel</button>
-                </> : <button type="button" className="btn" disabled={disabled} aria-label={`Stop ${instance.id}`}
-                  onClick={() => ownerNames.length ? setConfirmStop(instance.id) : change(() => api.stopDatabase(instance.id))}>Stop</button>}
+                    aria-label={`Start ${instance.id}`} onClick={() => change(() => api.startDatabase(instance.id))}>
+                    {instance.state === "failed" ? "Retry start" : "Start"}
+                  </button>
+                ) : <ConfirmAction label={`Stop ${instance.id}`} confirmLabel="Confirm stop" disabled={disabled}
+                  consequence={`Stopping 127.0.0.1:${instance.port} disconnects ${ownerNames.length ? ownerNames.join(", ") : "active clients"} until the instance starts again. Its data stays on disk.`}
+                  onConfirm={() => change(() => api.stopDatabase(instance.id))} />}
               </div>
             </li>;
           })}
@@ -99,10 +96,10 @@ export function DatabasesScreen({
       </section>
       <section className="pane" aria-labelledby="database-create">
         <h2 id="database-create">Create instance</h2>
-        {installed.length + downloadable.length === 0 && <p className="empty">
+        {inventoryReady && installed.length + downloadable.length === 0 && <p className="empty">
           No MySQL or PostgreSQL server packages are available here. Record an existing installation in Components to use it.
         </p>}
-        <form onSubmit={(event) => {
+        {inventoryReady && installed.length + downloadable.length > 0 && <form onSubmit={(event) => {
           event.preventDefault();
           if (disabled || !packageId || requestedPort === null) return;
           void run("review", async () => {
@@ -138,7 +135,7 @@ export function DatabasesScreen({
             </div>
             <button type="submit" className="btn" disabled={!packageId || requestedPort === null}>Review instance</button>
           </fieldset>
-        </form>
+        </form>}
         {plan && <div className="database-review">
           <h3>Review instance</h3>
           <dl>

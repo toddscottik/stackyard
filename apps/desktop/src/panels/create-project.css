@@ -21,16 +21,6 @@
   margin: 0;
 }
 
-.create-step {
-  flex: none;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--raised);
-  color: var(--muted);
-  font-size: var(--fs-small);
-  line-height: 18px;
-}
-
 .create-review-stack {
   display: grid;
   gap: 12px;

@@ -407,7 +407,7 @@ export function useActivity({ enabled, engineId, onInstalled }: {
 
 export type ActivityController = ReturnType<typeof useActivity>;
 
-export function Activity({ controller }: { controller: ActivityController }) {
+export function Activity({ controller, onComponents }: { controller: ActivityController; onComponents: () => void }) {
   const { entries, enabled, loading, error } = controller;
   const sorted = [...entries].sort((a, b) => Number(b.state === "running") - Number(a.state === "running"));
   return (
@@ -416,9 +416,12 @@ export function Activity({ controller }: { controller: ActivityController }) {
       {!enabled && <p className="meta">Connect to the engine to refresh activity.</p>}
       {loading && <p className="meta" role="status">Loading activity…</p>}
       {error && (
-        <p role="alert">{error} <button className="btn" disabled={!enabled || loading} onClick={controller.refresh}>Refresh</button></p>
+        <p role="alert">Could not load activity. {error} <button className="btn" disabled={!enabled || loading} onClick={controller.refresh}>Retry activity</button></p>
       )}
-      {enabled && !loading && !error && entries.length === 0 && <p className="meta">No activity yet.</p>}
+      {enabled && !loading && !error && entries.length === 0 && <div className="block">
+        <p className="hint">Downloads, project setup and database transfers appear here when started.</p>
+        <button type="button" className="btn" onClick={onComponents}>Open Components</button>
+      </div>}
       {sorted.map((entry) => {
         const running = entry.state === "running";
         const operation = entry.operation;
@@ -440,10 +443,12 @@ export function Activity({ controller }: { controller: ActivityController }) {
             {(entry.output ?? entry.message) && <pre className="output">{entry.output ?? entry.message}</pre>}
             {entry.error && <p role="alert">{entry.error}</p>}
             {running && (
-              <button className="btn" disabled={!enabled || entry.cancelling} onClick={() => void controller.cancel(entry.id)}>Cancel</button>
+              <button className="btn" aria-label={`Cancel ${entry.label}`} disabled={!enabled || entry.cancelling}
+                onClick={() => void controller.cancel(entry.id)}>{entry.cancelling ? "Cancelling…" : "Cancel"}</button>
             )}
             {retry && (
-              <button className="btn" disabled={!enabled || controller.retrying(retry)} onClick={() => void controller.retry(retry)}>Retry</button>
+              <button className="btn" aria-label={`Retry ${entry.label}`} disabled={!enabled || controller.retrying(retry)}
+                onClick={() => void controller.retry(retry)}>Retry</button>
             )}
             {!running && entry.message.startsWith("…") && entry.output === undefined && (
               <button className="btn" disabled={!enabled || entry.loadingOutput} onClick={() => void controller.loadOutput(entry.id)}>

@@ -93,9 +93,9 @@ export function DatabaseTransfers({ projectId, databases, enabled, activity, onA
             </select>
           </div>
         </div>
-        {!selection && <p className="hint">Choose a managed database connection or SQLite.</p>}
+        {!connection && !isSqlite && <p className="hint">Choose a managed database connection or SQLite.</p>}
         {isSqlite && !restore && !sqlite && <p className="hint">Select a SQLite file for this project first.</p>}
-        {connection && !ready && <p className="hint">Start the managed instance first.</p>}
+        {connection && !ready && <p className="hint">Start the instance for {connection.databaseName} in Databases before transferring it.</p>}
         {ready && <>
           {restore ? <p className="hint">Choose a trusted {format} backup. The restore creates a separate {isSqlite ? "file" : "database"} and keeps the project’s current connection.</p>
             : <p className="hint">{isSqlite && sqlite ? <><span className="mono">{sqlite.path}</span> · </> : null}{format}. The destination must be a new file.</p>}

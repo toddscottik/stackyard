@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { api, type Front, type WebChange, type WebReview } from "../api";
 import { useAction } from "../useAction";
+import { ConfirmAction } from "../ConfirmAction";
 import "./webSettings.css";
 
 type UpdateFront = (front: Front) => void;
@@ -52,6 +53,7 @@ function ReviewBox({ title, children }: { title: string; children: ReactNode }) 
 
 function Ports({ front, enabled, onFront }: { front: Front | null; enabled: boolean; onFront: UpdateFront }) {
   const operation = useWebReview(onFront);
+  const restart = useAction();
   const active = { http: String(front?.httpPort ?? ""), https: String(front?.httpsPort ?? "") };
   const [draft, setDraft] = useState<PortPair | null>(null);
   const [previous, setPrevious] = useState<PortPair | null>(null);
@@ -60,8 +62,9 @@ function Ports({ front, enabled, onFront }: { front: Front | null; enabled: bool
   const change: WebChange = { kind: "ports", httpPort: Number(next.http), httpsPort: Number(next.https) };
   const detail = operation.review?.detail;
   const review = detail?.kind === "ports" ? detail : null;
-  const busy = !enabled || !front || operation.pending;
-  const validInput = (port: string) => /^[0-9]{1,5}$/.test(port) && Number(port) <= 65535;
+  const busy = !enabled || !front || operation.pending || restart.states.apache?.pending;
+  const validInput = (port: string) => /^[0-9]{1,5}$/.test(port) && Number(port) >= 1024 && Number(port) <= 65535;
+  const valid = validInput(next.http) && validInput(next.https) && Number(next.http) !== Number(next.https);
   const currentReview = review && front?.httpPort === review.currentHttpPort && front.httpsPort === review.currentHttpsPort;
 
   return <section className="web-ports" aria-labelledby="front-ports-heading">
@@ -70,7 +73,7 @@ function Ports({ front, enabled, onFront }: { front: Front | null; enabled: bool
         <h2 id="front-ports-heading">Apache front ports</h2>
         <p className="hint">Published sites share these HTTP and HTTPS listeners on loopback.</p>
       </div>
-      {front ? <span className="web-site-count">{front.sites.length} {front.sites.length === 1 ? "published site" : "published sites"}</span> : null}
+      {front ? <span className="web-site-count">Apache {front.state} · {front.sites.length} {front.sites.length === 1 ? "published site" : "published sites"}</span> : null}
     </header>
     <div className="web-port-grid">
       {(["http", "https"] as const).map((protocol) => (
@@ -92,12 +95,18 @@ function Ports({ front, enabled, onFront }: { front: Front | null; enabled: bool
     </div>
     <div className="row web-actions">
       <button type="button" className="btn primary" onClick={() => operation.preview(change)}
-        disabled={busy || !changed || !validInput(next.http) || !validInput(next.https)}>Preview port change</button>
+        disabled={busy || !changed || !valid}>Preview port change</button>
       {previous ? <button type="button" className="btn" disabled={busy} onClick={() => {
         setDraft(previous);
         operation.clear();
       }}>Use previous ports</button> : null}
+      {!!front?.sites.length && <ConfirmAction label="Restart Apache" confirmLabel="Confirm Apache restart"
+        consequence={front.restartImpact || "Restarting Apache interrupts every published site."} disabled={busy}
+        onConfirm={() => void restart.run("apache", async () => onFront(await api.restartFront()))} />}
     </div>
+    {changed && !valid && <p className="hint">Choose two different ports between 1024 and 65535.</p>}
+    {restart.states.apache?.pending && <p className="hint" role="status">Restarting shared Apache…</p>}
+    {restart.states.apache?.error && <p className="action-error" role="alert">Apache could not restart. {restart.states.apache.error}</p>}
     {review ? <ReviewBox title="Port change preview">
       <p className="mono">HTTP {review.currentHttpPort} → {review.httpPort} · HTTPS {review.currentHttpsPort} → {review.httpsPort}</p>
       <p>{review.reload

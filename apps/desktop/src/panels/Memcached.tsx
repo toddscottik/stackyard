@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type CacheInstance, type Installed, type MemcachedProbe } from "../api";
 import { useAction } from "../useAction";
+import { ConfirmAction } from "../ConfirmAction";
 import { useResource } from "../useResource";
 
 function portNumber(input: string, minimum: number) {
@@ -57,7 +58,9 @@ export function Memcached({ enabled, visible, engineId, packages, onRefresh }: {
         <button type="button" className="btn" disabled={!enabled || cache.loading} onClick={cache.refresh}>Retry</button>
       </p>}
       {cache.value?.managedAvailable === false && <p className="hint">The catalog has no approved Memcached server for this platform.</p>}
-      {cache.value?.instances.length === 0 && <p className="empty">No local instances.</p>}
+      {cache.value?.instances.length === 0 && !cache.error && <p className="empty">{choices.length
+        ? "Choose a server package below to create a local instance."
+        : "Record a Memcached server in Components or check an existing endpoint below."}</p>}
       <ul className="slips" aria-label="Local Memcached instances">
         {cache.value?.instances.map((instance) => {
           const pkg = choices.find((item) => item.id === instance.package_id);
@@ -72,10 +75,13 @@ export function Memcached({ enabled, visible, engineId, packages, onRefresh }: {
             <p className="hint">{instance.id} · {pkg ? `Memcached ${pkg.version} (${pkg.source})` : instance.package_id}</p>
             {instance.detail && <p className="hint">{instance.detail}</p>}
             <div className="row component-actions">
-              {(stopped || failed) && <button type="button" className="btn" disabled={disabled} onClick={() => mutate(() => api.startCache(instance.id))}>Start</button>}
-              {(running || failed) && <button type="button" className="btn" disabled={disabled} onClick={() => mutate(() => api.stopCache(instance.id))}>
-                {failed ? "Mark stopped" : "Stop"}
-              </button>}
+              {(stopped || failed) && <button type="button" className="btn" disabled={disabled} onClick={() => mutate(() => api.startCache(instance.id))}>{failed ? "Retry start" : "Start"}</button>}
+              {running && <ConfirmAction label="Stop" confirmLabel="Stop and clear cache" disabled={disabled}
+                consequence={`Stopping ${instance.id} disconnects its clients and discards its cached values.`}
+                onConfirm={() => mutate(() => api.stopCache(instance.id))} />}
+              {failed && <button type="button" className="btn" disabled={disabled}
+                onClick={() => mutate(() => api.stopCache(instance.id))}>Mark stopped</button>}
+              {instance.state === "orphaned" && <p className="hint">Wait for the recorded process to exit before managing this instance.</p>}
               {stopped && (confirmForget === instance.id ? <>
                 <span className="component-confirm">Remove this instance record?</span>
                 <button type="button" className="btn" disabled={disabled} onClick={() => mutate(() => api.forgetCache(instance.id), true)}>Confirm forget</button>

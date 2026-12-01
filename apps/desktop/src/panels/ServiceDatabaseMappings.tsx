@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { api, type Databases, type DbDotenvPreview, type DbMapping, type DbValue, type Project } from "../api";
 import { useAction } from "../useAction";
+import { ConfirmAction } from "../ConfirmAction";
 import { useResource } from "../useResource";
 
 const networkValues = [
@@ -46,11 +47,11 @@ export function ServiceDatabaseMappings({ projectId, services, databases, enable
   return <section className="project-panel database-mappings" aria-label="Service environment">
     <h3>Service environment</h3>
     <p className="hint">Mappings apply the next time the selected service starts. Stackyard rejects variables already set by the manifest.</p>
-    {resource.error && <p className="action-error" role="alert">{resource.error}{" "}
-      <button type="button" className="btn" onClick={resource.refresh} disabled={!enabled || resource.loading}>Retry</button>
+    {resource.error && <p className="action-error" role="alert">Could not load service mappings. {resource.error}{" "}
+      <button type="button" className="btn" onClick={resource.refresh} disabled={!enabled || resource.loading}>Retry mappings</button>
     </p>}
     {resource.loading && !resource.value && <p className="hint" role="status">Loading service mappings…</p>}
-    {resource.value && rows.length === 0 && <p className="empty">No database variables mapped.</p>}
+    {resource.value && !resource.error && rows.length === 0 && <p className="empty">Add a mapping to pass database settings to a service.</p>}
     <ul className="slips">
       {rows.map((row) => {
         const rowService = services.find((item) => item.id === row.serviceId);
@@ -67,9 +68,9 @@ export function ServiceDatabaseMappings({ projectId, services, databases, enable
             </div>
             <p className="hint">{row.serviceId} · {labels.get(row.value)} · {connection ? connection.databaseName : row.connectionId ?? "SQLite"}</p>
           </div>
-          <button type="button" className="btn ghost" disabled={disabled}
-            aria-label={`Remove ${row.variable} from ${row.serviceId}`}
-            onClick={() => change(() => api.removeDatabaseMapping(projectId, row.serviceId, row.variable), "Mapping removed.")}>Remove mapping</button>
+          <ConfirmAction label="Remove mapping" confirmLabel={`Remove ${row.variable}`} className="btn ghost" disabled={disabled}
+            consequence={`${row.serviceId} will no longer receive ${row.variable} from this mapping the next time it starts.`}
+            onConfirm={() => change(() => api.removeDatabaseMapping(projectId, row.serviceId, row.variable), "Mapping removed.")} />
         </li>;
       })}
     </ul>

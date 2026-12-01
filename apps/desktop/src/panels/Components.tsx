@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { PackageCleanup } from "./PackageCleanup";
 import { api, errorText, formatProgress, type CatalogItem, type Installed, type PackageUse, type Project, type UpdateNotice } from "../api";
 import { useAction } from "../useAction";
 import type { ActivityController } from "./Activity";
@@ -30,10 +29,12 @@ type Props = {
   projects: Project[];
   uses: PackageUse[] | undefined;
   desktop: boolean;
+  inventoryReady: boolean;
   visible: boolean;
   engineId: number | null;
   activity: ActivityController;
   onActivity: () => void;
+  onDataSettings: () => void;
   onRefresh: () => void;
 };
 
@@ -149,7 +150,7 @@ function ExistingComponent({ desktop, packages, onRefresh }: Pick<Props, "deskto
   );
 }
 
-export function Components({ catalog, packages, desktop, visible, engineId, projects, uses, activity, onActivity, onRefresh }: Props) {
+export function Components({ catalog, packages, desktop, inventoryReady, visible, engineId, projects, uses, activity, onActivity, onDataSettings, onRefresh }: Props) {
   const { states, run } = useAction();
   const [confirmDefault, setConfirmDefault] = useState<string | null>(null);
   const [confirmRemoval, setConfirmRemoval] = useState<string | null>(null);
@@ -216,20 +217,14 @@ export function Components({ catalog, packages, desktop, visible, engineId, proj
       <section className="pane" aria-labelledby="component-inventory">
         <h2 id="component-inventory">Component inventory</h2>
         {!desktop && <p className="empty">Connect to the engine to manage components.</p>}
-        {desktop && uses === undefined && (
-          <p className="hint" role="status">
-            Component references are unavailable.
-            {" "}<button type="button" className="btn" onClick={onRefresh}>Refresh inventory</button>
-          </p>
-        )}
         {inventoryResult && <p className="hint" role="status">{inventoryResult}</p>}
-        {groups.map(([kind, heading]) => {
+        {inventoryReady && groups.map(([kind, heading]) => {
           const installed = packages.filter((item) => item.kind === kind);
           const available = catalog.filter((item) => item.kind === kind && !installedIds.has(item.id));
           return (
             <section key={kind} className="component-group" aria-labelledby={`components-${kind}`}>
               <h3 id={`components-${kind}`}>{heading}</h3>
-              {!installed.length && !available.length && <p className="empty">No recorded or catalog versions.</p>}
+              {!installed.length && !available.length && <p className="empty">Record an existing component if you have a compatible executable.</p>}
               <ul className="slips">
                 {installed.map((item) => {
                   const refs = uses?.filter((use) => use.packageId === item.id);
@@ -363,10 +358,7 @@ export function Components({ catalog, packages, desktop, visible, engineId, proj
         <ExistingComponent desktop={desktop} packages={packages} onRefresh={onRefresh} />
         <section className="pane" aria-labelledby="component-cleanup">
           <h2 id="component-cleanup">Package cleanup</h2>
-          <PackageCleanup key={engineId} enabled={desktop} onRemoved={() => {
-            setNotices(null);
-            onRefresh();
-          }} />
+          <button type="button" className="btn" onClick={onDataSettings}>Review cleanup in Settings</button>
         </section>
         <section className="pane" aria-labelledby="component-external">
           <h2 id="component-external">External connections</h2>

@@ -3,6 +3,7 @@ import { api, type Databases, type Front, type Installed, type Project } from ".
 import { recalled, remember } from "../preferences";
 import { useAction } from "../useAction";
 import { useResource } from "../useResource";
+import { ConfirmAction } from "../ConfirmAction";
 import type { ActivityController } from "./Activity";
 import { Logs } from "./Logs";
 import { PhpStack } from "./PhpStack";
@@ -15,7 +16,7 @@ import "./projects.css";
 
 function projectState(project: Project) {
   const states = project.services.map((service) => service.state);
-  for (const state of ["starting", "orphaned", "failed", "running", "invalid"]) {
+  for (const state of ["starting", "stopping", "orphaned", "invalid", "failed", "crashed", "running"]) {
     if (states.includes(state)) return state;
   }
   return project.services.length === 0 ? "empty" : "stopped";
@@ -24,16 +25,18 @@ function projectState(project: Project) {
 function pill(state: string) {
   if (state === "running") return "pill pos";
   if (state === "starting") return "pill warn";
-  if (["orphaned", "failed", "invalid"].includes(state)) return "pill neg";
+  if (["orphaned", "failed", "crashed", "invalid"].includes(state)) return "pill neg";
   return "pill";
 }
 
 function lifecycleActions(project: Project) {
   const states = project.services.map((service) => service.state);
   if (states.includes("starting")) return [{ label: "Cancel start", invoke: api.cancelStart }];
-  if (states.includes("orphaned")) return [{ label: "Stop", invoke: api.stopProject }];
+  if (states.includes("orphaned")) return [{ label: "Stop", invoke: api.stopProject, confirm: "Stackyard will stop the recorded processes it can still verify." }];
+  if (states.includes("stopping")) return [];
   if (states.includes("running")) {
-    return [{ label: "Stop", invoke: api.stopProject }, { label: "Restart", invoke: api.restartProject }];
+    return [{ label: "Stop", invoke: api.stopProject }, { label: "Restart", invoke: api.restartProject,
+      confirm: "All running services in this project will stop and start again. Active requests may be interrupted." }];
   }
   if (states.length && !states.includes("invalid")) return [{ label: "Start", invoke: api.startProject }];
   return [];
@@ -42,7 +45,10 @@ function lifecycleActions(project: Project) {
 type WorkspaceProps = {
   project: Project;
   packages: Installed[];
+  packagesReady: boolean;
   front: Front | null;
+  frontError: string;
+  refreshFront: () => void;
   enabled: boolean;
   visible: boolean;
   onProject: (project: Project) => void;
@@ -52,23 +58,27 @@ type WorkspaceProps = {
   onActivity: () => void;
   databases: Databases | null;
   databaseError: string;
+  databaseLoading: boolean;
   onDatabases: (view: Databases) => void;
   onDatabaseRefresh: () => void;
   onManageDatabaseInstances: () => void;
+  onManageComponents: () => void;
+  onWebSettings: () => void;
 };
 
 type ProjectsProps = Omit<WorkspaceProps, "project"> & {
   projects: Project[];
-  loading: boolean;
+  available: boolean;
   selected: Project | null;
   workspaceRequest: number;
   onSelect: (id: string) => void;
   onImport: (project: Project) => void;
   onForget: (id: string) => void;
+  onCreateProject: () => void;
 };
 
 export function Projects({
-  projects, loading, selected, workspaceRequest, onSelect, onImport, onForget, ...workspace
+  projects, available, selected, workspaceRequest, onSelect, onImport, onForget, onCreateProject, ...workspace
 }: ProjectsProps) {
   const { states, run } = useAction();
   const [importOpen, setImportOpen] = useState(false);
@@ -76,7 +86,7 @@ export function Projects({
   const focusOnNavigation = useRef(false);
   const { enabled } = workspace;
   const lifecycleKey = `lifecycle.${selected?.id ?? ""}`;
-  const showImport = importOpen || (!loading && projects.length === 0);
+  const showImport = importOpen;
   const view = showImport ? "import" : `projects:${selected?.id ?? ""}`;
 
   useEffect(() => {
@@ -98,13 +108,13 @@ export function Projects({
 
   return (
     <div className="projects-screen">
-      {loading ? null : showImport ? <div className="project-import-panel">
+      {!available ? null : showImport ? <div className="project-import-panel">
         <header className="projects-toolbar">
           <h2 ref={heading} tabIndex={-1}>Import project</h2>
-          {projects.length > 0 && <button type="button" className="btn" onClick={() => {
+          <button type="button" className="btn" onClick={() => {
             focusOnNavigation.current = true;
             setImportOpen(false);
-          }}>{selected ? "Back to workspace" : "Back to projects"}</button>}
+          }}>{selected ? "Back to workspace" : "Back to projects"}</button>
         </header>
         <ProjectImport enabled={enabled} onImport={(project) => {
           focusOnNavigation.current = true;
@@ -120,7 +130,7 @@ export function Projects({
           <div className="project-navigation">
             <button type="button" className="btn ghost" onClick={() => navigate("")}>All projects</button>
             {projects.length > 1 && <select className="input project-switcher" aria-label="Switch project" value="" onChange={(event) => {
-              if (event.target.value) onSelect(event.target.value);
+              if (event.target.value) navigate(event.target.value);
             }}>
               <option value="" disabled>Switch project</option>
               {projects.filter((item) => item.id !== selected.id).map((item) => (
@@ -128,7 +138,7 @@ export function Projects({
               ))}
             </select>}
           </div>
-          <button type="button" className="btn" onClick={openImport}>Import project</button>
+          <button type="button" className="btn" disabled={!enabled} onClick={openImport}>Import project</button>
         </div>
         <Workspace key={`${selected.id}:${workspaceRequest}`} project={selected} heading={heading} onForget={onForget} {...workspace}
           lifecycle={states[lifecycleKey]}
@@ -139,9 +149,16 @@ export function Projects({
       </> : <section aria-labelledby="project-directory-heading">
         <header className="projects-toolbar">
           <h2 id="project-directory-heading" ref={heading} tabIndex={-1}>All projects</h2>
-          <button type="button" className="btn primary" onClick={openImport}>Import project</button>
+          {projects.length > 0 && <button type="button" className="btn primary" disabled={!enabled} onClick={openImport}>Import project</button>}
         </header>
-        <table className="project-table project-directory" aria-label="Local projects">
+        {projects.length === 0 ? <div className="project-panel">
+          <h3>No projects yet</h3>
+          <p className="hint">Import an existing folder or create a starter project.</p>
+          <div className="project-navigation">
+            <button type="button" className="btn primary" disabled={!enabled} onClick={openImport}>Import project</button>
+            <button type="button" className="btn" onClick={onCreateProject}>Create project</button>
+          </div>
+        </div> : <table className="project-table project-directory" aria-label="Local projects">
           <thead><tr><th scope="col">Project</th><th scope="col">Services</th><th scope="col">Status</th></tr></thead>
           <tbody>{projects.map((project) => {
             const state = projectState(project);
@@ -156,7 +173,7 @@ export function Projects({
               <td><span className={pill(state)}>{state === "empty" ? "No services" : state}</span></td>
             </tr>;
           })}</tbody>
-        </table>
+        </table>}
       </section>}
     </div>
   );
@@ -179,9 +196,9 @@ host = "site.localhost"`;
 const tabs = ["Overview", "Dependencies", "Stack", "Databases", "Logs", "Site", "Configuration"] as const;
 type Tab = typeof tabs[number];
 
-function Workspace({ project, heading, packages, front, enabled, visible, onFront, onProject, refreshProjects,
-  activity, onActivity, lifecycle, onLifecycle, onForget, databases, databaseError, onDatabases, onDatabaseRefresh,
-  onManageDatabaseInstances }: WorkspaceProps & {
+function Workspace({ project, heading, packages, packagesReady, front, frontError, refreshFront, enabled, visible, onFront, onProject, refreshProjects,
+  activity, onActivity, lifecycle, onLifecycle, onForget, databases, databaseError, databaseLoading, onDatabases, onDatabaseRefresh,
+  onManageDatabaseInstances, onManageComponents, onWebSettings }: WorkspaceProps & {
   heading: Ref<HTMLHeadingElement>;
   onForget: (id: string) => void;
   lifecycle?: { pending: boolean; error: string };
@@ -194,6 +211,7 @@ function Workspace({ project, heading, packages, front, enabled, visible, onFron
   const tab = requestedTab === "Stack" && !hasPhp ? "Overview" : requestedTab;
   const tabRefs = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
   const state = projectState(project);
+  const missingRuntime = lifecycle?.error.includes("runtime_missing");
   function select(next: Tab) {
     setTab(next);
     remember(tabKey, next);
@@ -219,7 +237,10 @@ function Workspace({ project, heading, packages, front, enabled, visible, onFron
           <p className="path mono">{project.root}</p>
         </div>
         <div className="project-lifecycle">
-          {lifecycleActions(project).map(({ label, invoke }, index) => (
+          {lifecycleActions(project).map(({ label, invoke, confirm }, index) => confirm ? (
+            <ConfirmAction key={label} label={label} confirmLabel={label + " " + project.name} consequence={confirm}
+              disabled={!enabled || lifecycle?.pending} onConfirm={() => void onLifecycle(invoke)} />
+          ) : (
             <button key={label} type="button" className={index === 0 ? "btn primary" : "btn"}
               disabled={!enabled || lifecycle?.pending}
               onClick={() => void onLifecycle(invoke)}>
@@ -229,7 +250,16 @@ function Workspace({ project, heading, packages, front, enabled, visible, onFron
           {lifecycle?.pending ? <span role="status" className="hint">Updating project…</span> : null}
         </div>
       </header>
-      {lifecycle?.error ? <p role="alert" className="action-error">{lifecycle.error}</p> : null}
+      {lifecycle?.error ? <div className="notice" role="alert">
+        <span>Could not update {project.name}. {lifecycle.error}</span>
+        <button type="button" className="btn" onClick={() => select(missingRuntime ? "Dependencies" : "Logs")}>
+          {missingRuntime ? "Choose runtime" : "View logs"}
+        </button>
+      </div> : null}
+      {state === "invalid" && <div className="notice">
+        <span>Fix this project’s manifest before starting its services.</span>
+        <button type="button" className="btn" onClick={() => select("Configuration")}>Open configuration</button>
+      </div>}
       <div className="workspace-tabs" role="tablist" aria-label="Project workspace">
         {visibleTabs.map((item, index) => <button key={item} id={`tab-${item}`} type="button" role="tab" aria-selected={tab === item}
           aria-controls={`workspace-${item}`} tabIndex={tab === item ? 0 : -1}
@@ -238,33 +268,40 @@ function Workspace({ project, heading, packages, front, enabled, visible, onFron
       </div>
       {visibleTabs.map((item) => (
         <div key={item} className="project-tabpanel" id={`workspace-${item}`} role="tabpanel" aria-labelledby={`tab-${item}`} hidden={tab !== item}>
-          {tab === item && item === "Overview" ? <Overview project={project} packages={packages}
-            enabled={enabled} refreshProjects={refreshProjects} /> : null}
-          {tab === item && item === "Dependencies" ? <Dependencies project={project} packages={packages}
-            enabled={enabled && visible} onProject={onProject} activity={activity} onActivity={onActivity} /> : null}
+          {tab === item && item === "Overview" ? <Overview project={project} packages={packages} packagesReady={packagesReady}
+            enabled={enabled} refreshProjects={refreshProjects} onManageComponents={onManageComponents} onSite={() => select("Site")} /> : null}
+          {tab === item && item === "Dependencies" ? <Dependencies project={project} packages={packages} packagesReady={packagesReady}
+            enabled={enabled && visible} onProject={onProject} activity={activity} onActivity={onActivity} onManageComponents={onManageComponents} /> : null}
           {tab === item && item === "Stack" ? <PhpStack project={project} enabled={enabled && visible}
-            activity={activity} onActivity={onActivity} refreshProjects={refreshProjects} /> : null}
+            activity={activity} onActivity={onActivity} refreshProjects={refreshProjects} onDependencies={() => select("Dependencies")} /> : null}
           {tab === item && item === "Databases" ? <>
-            {enabled && databaseError && <p className="action-error" role="alert">{databaseError}{" "}
-              <button type="button" className="btn" onClick={onDatabaseRefresh}>Retry</button>
-            </p>}
+            {enabled && databaseError ? <div className="notice" role="alert"><span>Could not load database connections. {databaseError}</span>
+              <button type="button" className="btn" disabled={databaseLoading} onClick={onDatabaseRefresh}>Retry database connections</button>
+            </div> : !databases && enabled ? <p className="hint" role="status">Loading database connections for {project.name}…</p> : null}
+            {databases && <>
             <DatabaseTransfers projectId={project.id} databases={databases} enabled={enabled && visible}
               activity={activity} onActivity={onActivity} />
             <ProjectDatabases projectId={project.id} services={project.services} databases={databases} enabled={enabled && visible}
               onDatabases={onDatabases} onManageInstances={onManageDatabaseInstances} onRefresh={onDatabaseRefresh} />
+            </>}
           </> : null}
           {tab === item && item === "Logs" ? <Logs projectId={project.id} services={project.services} enabled={enabled && visible} /> : null}
           {tab === item && item === "Site" ? <ProjectSite projectId={project.id} services={project.services}
-            front={front} enabled={enabled && visible} onFront={onFront} /> : null}
+            front={front} frontError={frontError} refreshFront={refreshFront} enabled={enabled && visible}
+            onFront={onFront} onWebSettings={onWebSettings} /> : null}
           {tab === item && item === "Configuration" ? <ProjectConfiguration project={project} enabled={enabled}
-            onProject={onProject} onForget={() => onForget(project.id)} /> : null}
+            published={front?.sites.some((site) => site.projectId === project.id) ?? false}
+            operationActive={activity.dependencyBusy(project.id) || activity.databaseTransferPending(project.id)
+              || activity.databaseTransferEntry(project.id)?.state === "running"}
+            onActivity={onActivity} onSite={() => select("Site")} onProject={onProject} onForget={() => onForget(project.id)} /> : null}
         </div>
       ))}
     </section>
   );
 }
 
-function Overview({ project, packages, enabled, refreshProjects }: Pick<WorkspaceProps, "project" | "packages" | "enabled" | "refreshProjects">) {
+function Overview({ project, packages, packagesReady, enabled, refreshProjects, onManageComponents, onSite }:
+  Pick<WorkspaceProps, "project" | "packages" | "packagesReady" | "enabled" | "refreshProjects" | "onManageComponents"> & { onSite: () => void }) {
   const { states, run } = useAction();
   const roles = [...new Set(project.services.map((item) => item.runtime).filter(Boolean))];
   const running = project.services.filter((service) => service.state === "running").length;
@@ -283,7 +320,7 @@ function Overview({ project, packages, enabled, refreshProjects }: Pick<Workspac
             {project.services.length > 0 && <p className="hint">{running} of {project.services.length} running</p>}
           </div>
         </header>
-        {project.services.length === 0 ? <p className="empty">This project has no services.</p> :
+        {project.services.length === 0 ? <p className="empty">This project has no services. <button type="button" className="btn ghost" onClick={onSite}>Open Site</button> to publish static files.</p> :
           <table className="project-table project-services" aria-labelledby="project-services-heading">
             <thead><tr><th scope="col">Service</th><th scope="col">Loopback address</th><th scope="col">Status</th></tr></thead>
             <tbody>{project.services.map((service) => {
@@ -317,28 +354,31 @@ function Overview({ project, packages, enabled, refreshProjects }: Pick<Workspac
             </select>
           </label>}
           <div className="project-navigation">
-            {actions.map(([action, label]) => <button key={action} type="button" className="btn" disabled={busy}
+            {actions.map(([action, label]) => <button key={action} type="button" className="btn" disabled={busy || (action === "terminal" && !!scope && !runtime)}
               onClick={() => void run("open", () => api.openProject(project.id, action, "", scope?.id))}>{label}</button>)}
           </div>
           {scope && <p className="hint"><span className="mono">{scope.directory}</span>
-            {runtime ? ` · ${runtime.role} ${runtime.version}` : " · Select a runtime for this scope to open its terminal."}</p>}
+            {runtime ? ` · ${runtime.role} ${runtime.version}` : " · Select a runtime or choose Project root to open a terminal."}</p>}
         </div>
         {states.open?.error && <p role="alert" className="action-error">{states.open.error}</p>}
       </section>
       {roles.length > 0 && <section className="project-panel" aria-labelledby="project-runtime-heading">
-        <h3 id="project-runtime-heading">Runtimes</h3>
+        <h3 id="project-runtime-heading">Project runtime defaults</h3>
+        {packagesReady && roles.some((role) => !packages.some((item) => item.name === role)) && <p className="hint">
+          Record missing runtimes in <button type="button" className="btn ghost" onClick={onManageComponents}>Components</button>.
+        </p>}
         <div className="project-runtime-options">{roles.map((role) => {
           const choices = packages.filter((item) => item.name === role);
           const selected = project.selections.find((item) => item.role === role);
           return <div key={role}>
             <label className="field">{role}
               <select className="input" aria-label={`${role} runtime`} value={selected?.packageId ?? ""}
-                disabled={!enabled || choices.length === 0 || states[role]?.pending}
+                disabled={!enabled || !packagesReady || choices.length === 0 || states[role]?.pending}
                 onChange={(event) => {
                   const id = event.target.value;
                   if (id) void run(role, async () => { await api.selectPackage(project.id, id); refreshProjects(); });
                 }}>
-                <option value="">{choices.length ? `Choose ${role}` : `No ${role} recorded`}</option>
+                <option value="">{!packagesReady ? "Inventory unavailable" : choices.length ? `Choose ${role}` : `No ${role} recorded`}</option>
                 {choices.map((item) => <option key={item.id} value={item.id}>{item.version} · {item.source}</option>)}
               </select>
               {selected ? <span className="meta">Using {selected.version} ({selected.source})</span> : null}
@@ -351,9 +391,9 @@ function Overview({ project, packages, enabled, refreshProjects }: Pick<Workspac
   );
 }
 
-function Dependencies({ project, packages, enabled, onProject, activity, onActivity }: {
-  project: Project; packages: Installed[]; enabled: boolean; onProject: (project: Project) => void;
-  activity: ActivityController; onActivity: () => void;
+function Dependencies({ project, packages, packagesReady, enabled, onProject, activity, onActivity, onManageComponents }: {
+  project: Project; packages: Installed[]; packagesReady: boolean; enabled: boolean; onProject: (project: Project) => void;
+  activity: ActivityController; onActivity: () => void; onManageComponents: () => void;
 }) {
   const [scopeId, setScopeId] = useState(project.scopes[0]?.id ?? "");
   const [directory, setDirectory] = useState("");
@@ -369,6 +409,7 @@ function Dependencies({ project, packages, enabled, onProject, activity, onActiv
   const running = task?.state === "running";
   const needsFullOutput = task && !running && task.message.startsWith("…") && task.output === undefined;
   const recoveringFrom = overview.error ? undefined : overview.value?.recovery_lockfile;
+  const actionDisabled = !enabled || busy || !overview.value || !!overview.error || states.dependency?.pending;
   useEffect(() => {
     if (enabled && task && needsFullOutput && !task.loadingOutput && !task.error) {
       void activity.loadOutput(task.id);
@@ -411,15 +452,16 @@ function Dependencies({ project, packages, enabled, onProject, activity, onActiv
             const selected = scope.selections.find((item) => item.role === role);
             return <div key={key} className="field">
               <label htmlFor={key}>{role} {role === scope.runtime ? "runtime" : "tool"}</label>
-              <select id={key} className="input" value={selected?.packageId ?? ""} disabled={!enabled || busy || states[key]?.pending || !choices.length}
+              <select id={key} className="input" value={selected?.packageId ?? ""} disabled={!enabled || !packagesReady || busy || states[key]?.pending || !choices.length}
                 onChange={(event) => {
                   const id = event.target.value;
                   if (id) void run(key, async () => onProject(await api.selectScopePackage(project.id, scope.id, id)));
                 }}>
-                <option value="">{choices.length ? `Choose ${role}` : `No ${role} recorded`}</option>
+                <option value="">{!packagesReady ? "Inventory unavailable" : choices.length ? `Choose ${role}` : `No ${role} recorded`}</option>
                 {choices.map((item) => <option key={item.id} value={item.id}>{item.version} · {item.source}</option>)}
               </select>
               {selected && <p className="hint">{selected.origin === "scope" ? "Selected for this scope" : `Inherited from ${selected.origin === "global" ? "the global default" : "the project"}`}</p>}
+              {packagesReady && !choices.length && <p className="hint">Record {role} in <button type="button" className="btn ghost" onClick={onManageComponents}>Components</button>.</p>}
               {states[key]?.error && <p role="alert" className="action-error">{states[key].error}</p>}
             </div>;
           })}
@@ -451,10 +493,14 @@ function Dependencies({ project, packages, enabled, onProject, activity, onActiv
             placeholder="Required for add, remove, and update" />
         </div>
         <div className="row">
-          {actions.map(([action, label]) => <button key={action} type="button" className="btn"
-            disabled={!enabled || busy || states.dependency?.pending || (action === "install" && !overview.value) ||
-              (!["list", "install"].includes(action) && !packageName.trim())}
-            onClick={() => void startDependency(action)}>{label}</button>)}
+          {actions.map(([action, label]) => {
+            const disabled = actionDisabled || (!["list", "install"].includes(action) && !packageName.trim());
+            return action === "remove" ? <ConfirmAction key={JSON.stringify([action, scope?.id, targetDirectory, packageName])}
+              label={label} confirmLabel="Confirm package removal" disabled={disabled}
+              consequence={`${overview.value?.manager || "The package manager"} will remove ${packageName.trim()} from ${overview.value?.directory || "the selected scope"}. This can change dependency files and run package scripts.`}
+              onConfirm={() => void startDependency(action)} /> :
+              <button key={action} type="button" className="btn" disabled={disabled} onClick={() => void startDependency(action)}>{label}</button>;
+          })}
           <button type="button" className="btn ghost" onClick={onActivity}>View activity</button>
         </div>
         {overview.value && <details key={overview.value.directory} className="block">
@@ -462,11 +508,11 @@ function Dependencies({ project, packages, enabled, onProject, activity, onActiv
           {recoveringFrom ? <>
             <p className="hint">Recover with <span className="mono">{recoveringFrom}</span> using {overview.value.manager}.</p>
             <p className="path mono">{overview.value.directory}</p>
-            <p className="hint">The manager may replace installed packages and run project scripts. Previous script effects can persist.</p>
-            <button type="button" className="btn" disabled={!enabled || busy || states.dependency?.pending}
-              onClick={() => void run("dependency", () => activity.startDependency({
+            <ConfirmAction label="Recover from lockfile" confirmLabel="Confirm dependency recovery" disabled={actionDisabled}
+              consequence="Recovery can replace installed packages and run project scripts. Previous script effects can persist."
+              onConfirm={() => void run("dependency", () => activity.startDependency({
                 projectId: project.id, action: "recover", packageName: "", scope: targetDirectory, scopeId: scope?.id,
-              }))}>Recover from lockfile</button>
+              }))} />
           </> : <p className="hint">{overview.value.manager === "pip"
             ? "Use Install dependencies to reapply requirements.txt. pip may resolve new versions from those requirements."
             : "Restore the selected manager’s lockfile to recover dependencies."}</p>}

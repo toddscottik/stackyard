@@ -53,7 +53,7 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
       <button type="button" className="btn" onClick={onManageInstances}>Manage instances</button>
     </header>
     {!databases && <p className="hint">Connection details appear when database status is available.</p>}
-    {databases && bindings.length === 0 && !sqlite && <p className="empty">This project has no database connections.</p>}
+    {databases && bindings.length === 0 && !sqlite && <p className="empty">Create a database, attach an existing database, or choose a SQLite file below.</p>}
     <ul className="slips">
       {bindings.map((row) => {
         const server = instances.find((item) => item.id === row.instanceId);
@@ -69,7 +69,7 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
             <button type="button" className="btn" disabled={disabled || !ready} aria-label={`Check ${row.connectionId}`}
               onClick={() => action(() => api.checkDatabase(projectId, row.connectionId))}>Check connection</button>
             {confirmDetach === row.connectionId ? <>
-              <p className="hint database-stop-impact">Detach this connection from the project? The database and account are preserved. Service mappings that use it will need attention.</p>
+              <p className="hint database-stop-impact">Detach {row.connectionId} from this project? The database and account stay in place. Service mappings that use it will need a new connection.</p>
               <button type="button" className="btn" disabled={disabled} onClick={() => action(async () => {
                 const view = await api.detachDatabase(projectId, row.connectionId);
                 setConfirmDetach("");
