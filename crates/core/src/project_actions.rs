@@ -64,10 +64,7 @@ pub fn resolve(
             return Err(invalid("Invalid project log directory."));
         }
         let path = crate::logs::project_log_dir(data, &project.id);
-        let logs = path
-            .parent()
-            .expect("project logs are inside the logs directory");
-        ensure_log_directory(logs)?;
+        open_logs_directory(data)?;
         ensure_log_directory(&path)?;
         return Ok(Target {
             directory: path,
@@ -185,6 +182,12 @@ pub fn resolve(
         .map_err(|_| invalid("The scope PATH must be valid UTF-8."))?;
     target.env.push(("PATH".into(), path));
     Ok(target)
+}
+
+pub fn open_logs_directory(data: &Path) -> Result<PathBuf> {
+    let path = data.join("logs");
+    ensure_log_directory(&path)?;
+    Ok(path)
 }
 
 fn ensure_log_directory(path: &Path) -> Result<()> {

@@ -6,6 +6,7 @@
 mod apache;
 mod archive;
 mod catalog;
+pub mod cleanup;
 mod client;
 pub mod configuration;
 pub mod create;
@@ -42,7 +43,9 @@ pub use apache::{
     Material, Upstream, VirtualSite, DEFAULT_HTTPS_PORT, DEFAULT_HTTP_PORT, HOSTS_MARK,
     RESTART_IMPACT, TRUST_FILE,
 };
-pub use catalog::{catalog_for_host, current_target, find_package, CatalogPackage};
+pub use catalog::{
+    catalog_for_host, catalog_revision, current_target, find_package, CatalogPackage,
+};
 pub use client::{ensure_engine, roundtrip, roundtrip_within};
 pub use database::{
     check_backup_cancelled, check_sqlite, contained_sqlite, random_secret, read_secret, redact,
@@ -54,7 +57,7 @@ pub use deps::{
     manifest_fingerprint, plan_dependency, plan_dependency_with, resolve_manager, scope_dir,
     tool_version, DepAction, DepPlan, DepRequest, DependencyPreparation, PlannedCommand, Toolchain,
 };
-pub use diagnostics::{export_diagnostics, LIMITATIONS};
+pub use diagnostics::{export_diagnostics, save_diagnostics_report, LIMITATIONS};
 pub use error::{Error, Result};
 pub use install::{
     adopt_existing, discover_candidates, download_and_install, ensure_default_node_manager,

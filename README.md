@@ -42,6 +42,8 @@ Open **Settings → Web** to preview and change Apache’s loopback ports. Revie
 
 In the project **Overview**, use **Action scope** to open a terminal, editor, or folder for a runtime scope. Choose **Project root** to work at the root. The **Logs** tab opens the project’s log folder. [Stage 15.3 evidence](docs/evidence/S15-ACTIONS.md)
 
+In **Settings → Data**, open or copy the engine’s data and log paths and review which managed packages can be removed. **Settings → About** shows build and catalog versions and saves the reviewed diagnostics report as a text file. [Stage 15.4 evidence](docs/evidence/S15-SETTINGS.md)
+
 Development commands, from the repository root:
 
 ```text

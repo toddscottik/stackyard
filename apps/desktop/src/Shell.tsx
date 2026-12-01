@@ -21,7 +21,7 @@ export function Shell({
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   return (
-    <div className="app">
+    <div className={section === "settings" ? "app settings-shell" : "app"}>
       <nav id="section-nav" className={menuOpen ? "sidebar open" : "sidebar"} aria-label="Sections">
         <p className="brand">
           <svg className="mark" viewBox="0 0 18 14" aria-hidden="true">

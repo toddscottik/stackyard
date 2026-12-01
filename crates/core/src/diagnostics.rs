@@ -5,7 +5,9 @@
 //! before the report is returned.
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use crate::catalog::current_target;
 use crate::database::redact;
@@ -63,15 +65,12 @@ pub fn export_diagnostics(data_dir: &Path) -> Result<String> {
             project.id, project.name, project.root, project.manager
         ));
         for service in &project.services {
-            report.push_str(&format!(
-                "  service {} {} {}\n",
-                service.id, service.state, service.detail
-            ));
+            report.push_str(&format!("  service {} {}\n", service.id, service.state));
         }
         for process in store.list_processes(&project.id)? {
             report.push_str(&format!(
-                "  process {} {} {}\n",
-                process.service_id, process.state, process.detail
+                "  process {} {}\n",
+                process.service_id, process.state
             ));
         }
     }
@@ -126,7 +125,29 @@ pub fn export_diagnostics(data_dir: &Path) -> Result<String> {
     for secret in secret_bodies(data_dir)? {
         redacted = redact(&redacted, &secret);
     }
-    Ok(scrub_private_keys(&redacted))
+    let mut report = scrub_private_keys(&redacted);
+    const REPORT_BUDGET: usize = crate::protocol::MAX_MESSAGE_BYTES - 2048;
+    if serde_json::to_vec(&report)
+        .map_err(|error| Error::InvalidMessage(error.to_string()))?
+        .len()
+        > REPORT_BUDGET
+    {
+        // Even a string made entirely of control characters fits at this bound.
+        let mut end = REPORT_BUDGET / 6;
+        while !report.is_char_boundary(end) {
+            end -= 1;
+        }
+        report.truncate(end);
+        report.push_str("\n[report shortened to fit the engine response]\n");
+    }
+    Ok(report)
+}
+
+pub fn save_diagnostics_report(destination: &Path, report: &str) -> Result<()> {
+    crate::write_backup_file(destination, &AtomicBool::new(false), |_, mut file| {
+        file.write_all(report.as_bytes())
+            .map_err(|source| Error::io("write diagnostics report", source))
+    })
 }
 
 fn secret_bodies(data_dir: &Path) -> Result<Vec<String>> {
@@ -165,8 +186,8 @@ fn scrub_private_keys(text: &str) -> String {
     let mut rest = text;
     while let Some(start) = rest.find("-----BEGIN ") {
         let tail = &rest[start..];
-        let private_key = tail.starts_with("-----BEGIN ") && tail.contains("PRIVATE KEY-----");
-        if !private_key {
+        let header = tail.lines().next().unwrap_or("");
+        if !header.ends_with("PRIVATE KEY-----") {
             output.push_str(&rest[..start + "-----BEGIN ".len()]);
             rest = &rest[start + "-----BEGIN ".len()..];
             continue;
@@ -174,13 +195,13 @@ fn scrub_private_keys(text: &str) -> String {
         let Some(end) = tail.find("-----END ") else {
             output.push_str(&rest[..start]);
             output.push_str("[redacted]");
-            break;
+            return output;
         };
         let after = &tail[end..];
         let Some(line) = after.find('\n') else {
             output.push_str(&rest[..start]);
             output.push_str("[redacted]");
-            break;
+            return output;
         };
         output.push_str(&rest[..start]);
         output.push_str("[redacted]");
@@ -232,7 +253,7 @@ mod tests {
                 identity: None,
                 port: None,
                 exit_code: None,
-                detail: format!("{secret}\n{private_key}"),
+                detail: format!("{secret}\n{private_key}\nuntracked-service-secret"),
             })
             .unwrap();
         Store::open(&dir)
@@ -254,7 +275,7 @@ mod tests {
                 target: "test".to_string(),
                 source: "managed".to_string(),
                 path: package_dir.display().to_string(),
-                launch: launch.display().to_string(),
+                launch: format!("{}-{secret}", launch.display()),
                 digest: None,
                 removable: true,
             })
@@ -269,6 +290,15 @@ mod tests {
         assert!(report.contains("node 1 managed"), "{report}");
         assert!(!report.contains(secret), "{report}");
         assert!(!report.contains("PRIVATE KEY"), "{report}");
+        assert!(!report.contains("untracked-service-secret"), "{report}");
+        assert_eq!(
+            scrub_private_keys("prefix\n-----BEGIN PRIVATE KEY-----\ntruncated"),
+            "prefix\n[redacted]"
+        );
+        let saved = dir.join("diagnostics.txt");
+        save_diagnostics_report(&saved, &report).unwrap();
+        assert!(save_diagnostics_report(&saved, "overwrite").is_err());
+        assert_eq!(fs::read_to_string(saved).unwrap(), report);
         assert!(report.contains("[redacted]"), "{report}");
         assert!(report.contains("display_name"), "{report}");
         assert!(!report.contains(&format!("display_name: {secret}")));

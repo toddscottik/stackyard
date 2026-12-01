@@ -158,7 +158,8 @@ export function App() {
       {section === "activity" ? <Activity controller={activity} /> : null}
       <div hidden={section !== "settings"}>
         <Settings desktop={enabled} engineId={engineId} front={front.error ? null : front.value ?? null}
-          frontError={front.error} onFront={(value) => front.update(() => value)} refreshFront={front.refresh} />
+          frontError={front.error} onFront={(value) => front.update(() => value)} refreshFront={front.refresh}
+          native={desktop} status={enabled ? probe.value : undefined} onPackagesChanged={refreshPackagesAndDatabases} />
       </div>
     </Shell>
   );

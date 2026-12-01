@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 use stackyard_core::project_actions::Action as ProjectAction;
@@ -1442,8 +1442,132 @@ pub async fn list_updates() -> Result<Vec<UpdateNoticeView>, String> {
 }
 
 #[tauri::command]
-pub async fn cleanup_unused() -> Result<Vec<UpdateNoticeView>, String> {
-    update_notices(call(Command::CleanupUnused).await?)
+pub async fn preview_cleanup() -> Result<stackyard_core::cleanup::Review, String> {
+    match query(Command::PreviewCleanup).await? {
+        Outcome::CleanupReview { review } => Ok(review),
+        _ => Err("The engine did not return a cleanup preview.".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn apply_cleanup(
+    selected: Vec<stackyard_core::cleanup::Selection>,
+) -> Result<stackyard_core::cleanup::Applied, String> {
+    match call_within(Command::ApplyCleanup { selected }, Duration::from_secs(90)).await? {
+        Outcome::CleanupApplied { result } => Ok(result),
+        _ => Err("The engine did not confirm cleanup.".into()),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsPaths {
+    data_dir: String,
+    logs_dir: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsPath {
+    Data,
+    Logs,
+}
+
+async fn settings_data_dir() -> Result<PathBuf, String> {
+    match query(Command::Status).await? {
+        Outcome::Status { data_dir, .. } => Ok(PathBuf::from(data_dir)),
+        _ => Err("The engine did not return its data directory.".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn settings_paths() -> Result<SettingsPaths, String> {
+    let data = settings_data_dir().await?;
+    Ok(SettingsPaths {
+        data_dir: data.display().to_string(),
+        logs_dir: data.join("logs").display().to_string(),
+    })
+}
+
+#[tauri::command]
+pub async fn settings_path_action(location: SettingsPath, copy: bool) -> Result<(), String> {
+    let data = settings_data_dir().await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = match location {
+            SettingsPath::Data => data,
+            SettingsPath::Logs if copy => data.join("logs"),
+            SettingsPath::Logs => stackyard_core::project_actions::open_logs_directory(&data)
+                .map_err(|error| error.to_string())?,
+        };
+        if copy {
+            crate::clipboard::write(path.display().to_string())
+        } else {
+            open_target(
+                ProjectAction::Folder,
+                stackyard_core::project_actions::Target {
+                    directory: path,
+                    editor: None,
+                    env: Vec::new(),
+                },
+            )
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsBuildInfo {
+    desktop_version: String,
+    engine_version: Option<String>,
+    catalog_revision: Option<u32>,
+    engine_error: Option<String>,
+    target: String,
+}
+
+#[tauri::command]
+pub async fn settings_build_info(app: AppHandle, connected: bool) -> SettingsBuildInfo {
+    let mut info = SettingsBuildInfo {
+        desktop_version: app.package_info().version.to_string(),
+        engine_version: None,
+        catalog_revision: None,
+        engine_error: None,
+        target: stackyard_core::current_target().into(),
+    };
+    if connected {
+        match query(Command::BuildInfo).await {
+            Ok(Outcome::BuildInfo {
+                version,
+                catalog_revision,
+            }) => {
+                info.engine_version = Some(version);
+                info.catalog_revision = Some(catalog_revision);
+            }
+            Ok(_) => {
+                info.engine_error = Some("The engine did not return its build information.".into())
+            }
+            Err(error) => info.engine_error = Some(error),
+        }
+    }
+    info
+}
+
+#[tauri::command]
+pub async fn save_diagnostics(
+    window: tauri::WebviewWindow,
+    report: String,
+) -> Result<Option<String>, String> {
+    let Some(path) = crate::folder::pick_diagnostics_destination(window).await? else {
+        return Ok(None);
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        stackyard_core::save_diagnostics_report(std::path::Path::new(&path), &report)
+            .map_err(|error| error.to_string())?;
+        Ok(Some(path))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

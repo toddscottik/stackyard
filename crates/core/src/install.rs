@@ -500,10 +500,25 @@ fn record_existing(
 
 pub fn remove_package(data_dir: &Path, id: &str) -> Result<()> {
     let store = Store::open(data_dir)?;
-    let Some(package) = store.get_package(id)? else {
-        return Err(Error::PackageNotFound { id: id.to_string() });
-    };
-    if !package.removable || package.source == "existing" {
+    let package = store
+        .get_package(id)?
+        .ok_or_else(|| Error::PackageNotFound { id: id.into() })?;
+    let target = removable_package(data_dir, &store, &package)?;
+    remove_reviewed_package(data_dir, &store, &package, &target)
+}
+
+pub(crate) struct RemovalTarget {
+    pub path: PathBuf,
+    pub identity: Option<String>,
+}
+
+pub(crate) fn removable_package(
+    data_dir: &Path,
+    store: &Store,
+    package: &PackageRecord,
+) -> Result<RemovalTarget> {
+    let id = package.id.as_str();
+    if !package.removable || package.source != "managed" {
         return Err(Error::NotRemovable {
             id: id.to_string(),
             reason: "existing installations are referenced, not owned".to_string(),
@@ -558,16 +573,88 @@ pub fn remove_package(data_dir: &Path, id: &str) -> Result<()> {
             }
         }
     }
-    let packages = data_dir.join("packages");
-    let tools = data_dir.join("tools");
-    if !path.starts_with(&packages) && !path.starts_with(&tools) {
-        return Err(Error::NotRemovable {
-            id: id.to_string(),
-            reason: "path is outside app-owned package storage".to_string(),
-        });
+    if crate::cleanup::active_package_family(store, package)? {
+        return Err(not_removable(
+            id,
+            "an active project or published site can still use this package",
+        ));
     }
-    fs::remove_dir_all(&path).map_err(|source| Error::io("remove package directory", source))?;
-    store.delete_package(id)
+    if store
+        .running_installs()?
+        .iter()
+        .any(|install| install == id)
+    {
+        return Err(not_removable(id, "an installation is still in progress"));
+    }
+    if store.list_packages()?.iter().any(|other| {
+        other.id != id
+            && (Path::new(&other.path).starts_with(&path)
+                || Path::new(&other.launch).starts_with(&path))
+    }) {
+        return Err(not_removable(
+            id,
+            "another installation references this directory",
+        ));
+    }
+
+    let root = storage_root(data_dir, &package.kind);
+    let owner = root.join(&package.name);
+    let expected = owner.join(&package.version);
+    let name_part = |value: &str| {
+        let mut parts = Path::new(value).components();
+        matches!(parts.next(), Some(std::path::Component::Normal(part)) if part == std::ffi::OsStr::new(value))
+            && parts.next().is_none()
+    };
+    if !name_part(&package.name) || !name_part(&package.version) || path != expected {
+        return Err(not_removable(
+            id,
+            "path does not match the app-owned package directory",
+        ));
+    }
+    for directory in [&root, &owner, &path] {
+        match directory.symlink_metadata() {
+            Ok(metadata) if metadata.is_dir() && !crate::create::is_redirect(&metadata) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(RemovalTarget {
+                    path: path.clone(),
+                    identity: None,
+                });
+            }
+            Ok(_) => return Err(not_removable(id, "package storage is redirected")),
+            Err(source) => return Err(Error::io("inspect owned package directory", source)),
+        }
+    }
+    let directory = crate::create::open_directory(&path)?;
+    let identity = Some(crate::create::file_identity(&directory)?);
+    Ok(RemovalTarget { path, identity })
+}
+
+pub(crate) fn remove_reviewed_package(
+    data_dir: &Path,
+    store: &Store,
+    package: &PackageRecord,
+    reviewed: &RemovalTarget,
+) -> Result<()> {
+    let current = removable_package(data_dir, store, package)?;
+    if current.identity != reviewed.identity || current.path != reviewed.path {
+        return Err(not_removable(
+            &package.id,
+            "the package directory changed after review",
+        ));
+    }
+
+    if current.identity.is_some() {
+        fs::remove_dir_all(&current.path)
+            .map_err(|source| Error::io("remove reviewed package directory", source))?;
+    }
+    store.delete_package(&package.id)
+}
+
+fn not_removable(id: &str, reason: &str) -> Error {
+    Error::NotRemovable {
+        id: id.into(),
+        reason: reason.into(),
+    }
 }
 
 pub fn select_for_project(data_dir: &Path, project_id: &str, package_id: &str) -> Result<()> {

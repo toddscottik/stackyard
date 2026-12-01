@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type Front } from "../api";
+import { api, type Front, type Status } from "../api";
 import { useAction } from "../useAction";
 import { useResource } from "../useResource";
 import { WebSettings } from "./WebSettings";
+import { SettingsData } from "./SettingsData";
+import { SettingsAbout } from "./SettingsAbout";
+import "./settings.css";
+
+const tabs = ["General", "Web", "Data", "About"] as const;
 
 async function loadSettings() {
   const [name, editor, background] = await Promise.all([
@@ -20,6 +25,9 @@ export function Settings({
   frontError,
   onFront,
   refreshFront,
+  native,
+  status,
+  onPackagesChanged,
 }: {
   desktop: boolean;
   engineId: number | null;
@@ -27,9 +35,11 @@ export function Settings({
   frontError: string;
   onFront: (front: Front) => void;
   refreshFront: () => void;
+  native: boolean;
+  status: Status | undefined;
+  onPackagesChanged: () => void;
 }) {
-  const [tab, setTab] = useState("General");
-  const tabs = ["General", "Web"] as const;
+  const [tab, setTab] = useState<typeof tabs[number]>("General");
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   return <>
     <div className="workspace-tabs" role="tablist" aria-label="Settings sections">
@@ -38,7 +48,12 @@ export function Settings({
           type="button" role="tab" aria-selected={tab === item} aria-controls={`settings-panel-${item}`}
           tabIndex={tab === item ? 0 : -1} onClick={() => setTab(item)}
           onKeyDown={(event) => {
-            const keys: Record<string, number> = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 };
+            const keys: Record<string, number> = {
+              ArrowLeft: (index - 1 + tabs.length) % tabs.length,
+              ArrowRight: (index + 1) % tabs.length,
+              Home: 0,
+              End: tabs.length - 1,
+            };
             const target = keys[event.key];
             if (target === undefined) return;
             event.preventDefault();
@@ -52,6 +67,12 @@ export function Settings({
     </div>
     <div id="settings-panel-Web" role="tabpanel" aria-labelledby="settings-tab-Web" hidden={tab !== "Web"}>
       <WebSettings key={engineId} enabled={desktop} front={front} frontError={frontError} onFront={onFront} refreshFront={refreshFront} />
+    </div>
+    <div id="settings-panel-Data" role="tabpanel" aria-labelledby="settings-tab-Data" hidden={tab !== "Data"}>
+      {tab === "Data" && <SettingsData key={engineId} enabled={desktop} engineId={engineId} onPackagesChanged={onPackagesChanged} />}
+    </div>
+    <div id="settings-panel-About" role="tabpanel" aria-labelledby="settings-tab-About" hidden={tab !== "About"}>
+      {tab === "About" && <SettingsAbout native={native} status={status} />}
     </div>
   </>;
 }
@@ -69,7 +90,6 @@ function GeneralSettings({
   const [editor, setEditor] = useState("code");
   const [background, setBackground] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [report, setReport] = useState("");
   const settings = resource.value;
   const editable = desktop && settings !== undefined && !resource.loading && !states.save?.pending;
 
@@ -82,9 +102,6 @@ function GeneralSettings({
 
   return (
     <>
-      <p className="finding">
-        {background ? "Quit leaves managed projects running." : "Quit stops managed projects."}
-      </p>
       {resource.loading ? <p role="status" className="hint">Loading settings…</p> : null}
       {resource.error ? <div className="notice" role="alert">
         <span>{resource.error}</span>
@@ -157,28 +174,6 @@ function GeneralSettings({
           {states.save?.error ? <span className="action-error" role="alert">{states.save.error}</span> : null}
         </div>
       </form>
-      <section className="block" aria-label="Diagnostics">
-        <h2>Diagnostics</h2>
-        <p className="hint">
-          The report lists projects, packages, and databases. Passwords, private keys, and setting values are left out. It does not change a running project.
-        </p>
-        <button
-          type="button"
-          className="btn"
-          disabled={!desktop || states.diagnostics?.pending}
-          onClick={() => void run("diagnostics", async () => setReport(await api.diagnostics()))}
-        >
-          Create diagnostics report
-        </button>
-        {states.diagnostics?.error ? <p className="action-error" role="alert">{states.diagnostics.error}</p> : null}
-        {report ? (
-          <pre className="report mono" aria-label="Diagnostics report">
-            {report}
-          </pre>
-        ) : (
-          <p className="empty">No report yet.</p>
-        )}
-      </section>
     </>
   );
 }

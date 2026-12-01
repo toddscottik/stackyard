@@ -971,6 +971,14 @@ fn print_help() {
 
 fn print_outcome(outcome: &Outcome) {
     match outcome {
+        Outcome::CleanupReview { review } => create_cli::print_json(review),
+        Outcome::CleanupApplied { result } => create_cli::print_json(result),
+        Outcome::BuildInfo {
+            version,
+            catalog_revision,
+        } => {
+            println!("engine {version}, catalog revision {catalog_revision}");
+        }
         Outcome::WebChangeReview { review } => create_cli::print_json(review),
         Outcome::ConfigInspection { inspection } => create_cli::print_json(inspection),
         Outcome::ConfigReview { review } => create_cli::print_json(review),

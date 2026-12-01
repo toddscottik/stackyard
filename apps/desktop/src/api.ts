@@ -157,6 +157,21 @@ export type WebReview = {
 };
 export type Logs = { offset: number; nextOffset: number; text: string };
 export type UpdateNotice = { kind: string; subject: string; detail: string };
+export type CleanupSelection = { id: string; revision: string };
+type CleanupProtection = { id: string; reason: string };
+export type CleanupReview = {
+  items: (CleanupSelection & { name: string; version: string; path: string; present: boolean })[];
+  protected: CleanupProtection[];
+};
+export type CleanupResult = { removed: string[]; failures: CleanupProtection[] };
+export type SettingsPath = "data" | "logs";
+export type SettingsBuildInfo = {
+  desktopVersion: string;
+  engineVersion: string | null;
+  catalogRevision: number | null;
+  engineError: string | null;
+  target: string;
+};
 export type CacheInstance = {
   id: string;
   package_id: string;
@@ -393,7 +408,12 @@ export const api = {
   useSqlite: (projectId: string, path: string) => invoke<Databases>("sqlite_use", { projectId, path }),
   diagnostics: () => invoke<string>("export_diagnostics"),
   updates: () => invoke<UpdateNotice[]>("list_updates"),
-  cleanupUnused: () => invoke<UpdateNotice[]>("cleanup_unused"),
+  previewCleanup: () => invoke<CleanupReview>("preview_cleanup"),
+  applyCleanup: (selected: CleanupSelection[]) => invoke<CleanupResult>("apply_cleanup", { selected }),
+  settingsPaths: () => invoke<{ dataDir: string; logsDir: string }>("settings_paths"),
+  settingsPathAction: (location: SettingsPath, copy: boolean) => invoke<void>("settings_path_action", { location, copy }),
+  settingsBuildInfo: (connected: boolean) => invoke<SettingsBuildInfo>("settings_build_info", { connected }),
+  saveDiagnostics: (report: string) => invoke<string | null>("save_diagnostics", { report }),
   caches: () => invoke<CacheStatus>("caches_status"),
   createCache: (packageId: string, port: number) => invoke<CacheInstance[]>("cache_create", { packageId, port }),
   startCache: (instanceId: string) => invoke<CacheInstance[]>("cache_start", { instanceId }),

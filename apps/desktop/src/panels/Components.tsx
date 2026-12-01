@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PackageCleanup } from "./PackageCleanup";
 import { api, errorText, formatProgress, type CatalogItem, type Installed, type PackageUse, type Project, type UpdateNotice } from "../api";
 import { useAction } from "../useAction";
 import type { ActivityController } from "./Activity";
@@ -153,13 +154,9 @@ export function Components({ catalog, packages, desktop, visible, engineId, proj
   const [confirmDefault, setConfirmDefault] = useState<string | null>(null);
   const [confirmRemoval, setConfirmRemoval] = useState<string | null>(null);
   const [inventoryResult, setInventoryResult] = useState("");
-  const [confirmCleanup, setConfirmCleanup] = useState(false);
   const [notices, setNotices] = useState<UpdateNotice[] | null>(null);
-  const [cleanupResult, setCleanupResult] = useState<UpdateNotice[]>([]);
   const installedIds = new Set(packages.map((item) => item.id));
   const checking = states.updates;
-  const cleanup = states.cleanup;
-  const maintenancePending = checking?.pending || cleanup?.pending;
   const catalogById = new Map(catalog.map((item) => [item.id, item]));
   function updateKind(notice: UpdateNotice) {
     if (notice.kind === "installable" || notice.kind === "news") return catalogById.get(notice.subject)?.kind;
@@ -333,7 +330,7 @@ export function Components({ catalog, packages, desktop, visible, engineId, proj
         <section className="pane" aria-labelledby="component-updates">
           <h2 id="component-updates" tabIndex={-1}>Component updates</h2>
           <p className="hint">Check the bundled catalog. Install a version alongside the current one, then select it for a scope in Dependencies.</p>
-          <button type="button" className="btn" disabled={!desktop || maintenancePending} onClick={() => void run("updates", async () => {
+          <button type="button" className="btn" disabled={!desktop || checking?.pending} onClick={() => void run("updates", async () => {
             setNotices(null);
             setNotices(await api.updates());
           })}>{checking?.pending ? "Checking catalog…" : "Check updates"}</button>
@@ -366,22 +363,10 @@ export function Components({ catalog, packages, desktop, visible, engineId, proj
         <ExistingComponent desktop={desktop} packages={packages} onRefresh={onRefresh} />
         <section className="pane" aria-labelledby="component-cleanup">
           <h2 id="component-cleanup">Package cleanup</h2>
-          {confirmCleanup && referencesReady ? <>
-            <p className="hint">Remove unused managed packages from disk?</p>
-            <div className="row component-actions">
-              <button type="button" className="btn" disabled={maintenancePending} onClick={() => void run("cleanup", async () => {
-                const results = await api.cleanupUnused();
-                setCleanupResult(results.filter((notice) => notice.kind === "cleanup"));
-                setNotices((current) => current && results.filter((notice) => notice.kind !== "cleanup"));
-                setConfirmCleanup(false);
-                onRefresh();
-              })}>{cleanup?.pending ? "Removing…" : "Confirm cleanup"}</button>
-              <button type="button" className="btn" disabled={cleanup?.pending} onClick={() => setConfirmCleanup(false)}>Cancel</button>
-            </div>
-          </> : <button type="button" className="btn" disabled={!referencesReady || maintenancePending}
-            onClick={() => { setCleanupResult([]); setConfirmCleanup(true); }}>Remove unused packages</button>}
-          {cleanup?.error && <p className="error" role="alert">{cleanup.error}</p>}
-          {cleanupResult.map((notice) => <p key={notice.subject} className="hint" role="status">{notice.detail}</p>)}
+          <PackageCleanup key={engineId} enabled={desktop} onRemoved={() => {
+            setNotices(null);
+            onRefresh();
+          }} />
         </section>
         <section className="pane" aria-labelledby="component-external">
           <h2 id="component-external">External connections</h2>

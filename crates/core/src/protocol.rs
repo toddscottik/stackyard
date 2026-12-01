@@ -385,6 +385,11 @@ pub enum Command {
     },
     RefreshUpdates,
     CleanupUnused,
+    PreviewCleanup,
+    ApplyCleanup {
+        selected: Vec<crate::cleanup::Selection>,
+    },
+    BuildInfo,
     NoteExternal {
         package_id: String,
         observed_version: String,
@@ -411,6 +416,16 @@ pub struct Response {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Outcome {
+    CleanupReview {
+        review: crate::cleanup::Review,
+    },
+    CleanupApplied {
+        result: crate::cleanup::Applied,
+    },
+    BuildInfo {
+        version: String,
+        catalog_revision: u32,
+    },
     WebChangeReview {
         review: crate::web_settings::Review,
     },

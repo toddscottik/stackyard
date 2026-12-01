@@ -1,0 +1,154 @@
+.settings-shell .sheet {
+  align-self: start;
+}
+
+.settings-layout,
+.settings-about,
+.package-cleanup {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+}
+
+.settings-about {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: start;
+}
+
+.settings-card {
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 12px;
+}
+
+.settings-card h2,
+.settings-card p,
+.package-cleanup p {
+  margin: 0;
+}
+
+.settings-card h2 {
+  font-size: var(--fs-section);
+}
+
+.settings-card .report,
+.settings-card .notice,
+.settings-paths,
+.settings-build,
+.package-cleanup {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-card .report {
+  margin: 0;
+  overflow: auto;
+}
+
+.settings-path,
+.settings-build > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  border-top: 1px solid var(--border);
+  padding: 12px 0;
+  min-width: 0;
+}
+
+.settings-path:last-child,
+.settings-build > div:last-child {
+  padding-bottom: 0;
+}
+
+.settings-path h3 {
+  font-size: var(--fs-body);
+  margin: 0 0 4px;
+}
+
+.settings-path > p {
+  flex-basis: 100%;
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-build,
+.settings-build dd {
+  margin: 0;
+}
+
+.settings-build dd {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.package-cleanup {
+  justify-items: start;
+  gap: 10px;
+}
+
+.cleanup-options {
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.cleanup-options legend {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.cleanup-option {
+  display: flex;
+  align-items: start;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border);
+}
+
+.cleanup-option .path {
+  display: block;
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.cleanup-protected,
+.cleanup-failures {
+  max-width: 100%;
+  font-size: var(--fs-small);
+}
+
+.cleanup-protected summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.cleanup-protected ul,
+.cleanup-failures {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
+.cleanup-failures {
+  color: var(--negative);
+}
+
+@media (max-width: 800px) {
+  .settings-about {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

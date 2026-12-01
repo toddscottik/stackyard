@@ -76,6 +76,15 @@ impl TaskBoard {
             .any(|task| task.project_id == project_id && task.state == "running")
     }
 
+    pub fn has_running(&self) -> bool {
+        self.inner
+            .lock()
+            .expect("tasks")
+            .entries
+            .values()
+            .any(|task| task.state == "running")
+    }
+
     pub fn finish(&self, id: &str, state: &str, message: &str) {
         let Some(id) = parse_id(id) else {
             return;

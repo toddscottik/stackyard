@@ -422,6 +422,32 @@ http.server.ThreadingHTTPServer(('127.0.0.1', int(os.environ['PORT'])), Handler)
     fixture.publish("python-site", &python_site.revision).await;
     assert!(request("python-site.localhost", https, "/", Some(ca), &[]).contains("python-ready"));
     assert!(request("studio.localhost", http, "/", None, &[]).contains("web http"));
+    let unused = fixture.data.join("packages/node/old");
+    fs::create_dir_all(&unused).unwrap();
+    fs::write(unused.join("fixture"), "kept while Node is live").unwrap();
+    Store::open(&fixture.data)
+        .unwrap()
+        .insert_package(&stackyard_core::PackageRecord {
+            id: "node-old".into(),
+            kind: "runtime".into(),
+            name: "node".into(),
+            version: "old".into(),
+            target: stackyard_core::current_target().into(),
+            source: "managed".into(),
+            path: unused.display().to_string(),
+            launch: unused.join("fixture").display().to_string(),
+            digest: None,
+            removable: true,
+        })
+        .unwrap();
+    let Outcome::CleanupReview { review } = fixture.call(Request::PreviewCleanup).await else {
+        panic!("expected a cleanup preview");
+    };
+    assert!(review
+        .protected
+        .iter()
+        .any(|row| row.id == "node-old" && row.reason.contains("active project")));
+    assert!(unused.join("fixture").is_file());
 
     let bad_root = ConfigSite {
         host: "invalid.localhost".into(),

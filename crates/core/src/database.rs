@@ -222,21 +222,21 @@ pub fn write_backup_file(
 ) -> Result<()> {
     let name = destination
         .file_name()
-        .ok_or_else(|| Error::InvalidMessage("Choose a new backup file.".into()))?;
+        .ok_or_else(|| Error::InvalidMessage("Choose a new output file.".into()))?;
     let parent = destination
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let directory = parent
         .canonicalize()
-        .map_err(|source| Error::io("open backup directory", source))?;
+        .map_err(|source| Error::io("open output directory", source))?;
     let target = directory.join(name);
     let exists =
         || Error::InvalidMessage("The destination already exists. Choose a new file.".into());
     match target.symlink_metadata() {
         Ok(_) => return Err(exists()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(source) => return Err(Error::io("inspect backup destination", source)),
+        Err(source) => return Err(Error::io("inspect output destination", source)),
     }
     let parent = open_directory(&directory)?;
     check_backup_cancelled(cancel)?;
@@ -250,24 +250,24 @@ pub fn write_backup_file(
     }
     let file = options
         .open(&stage)
-        .map_err(|source| Error::io("stage database backup", source))?;
+        .map_err(|source| Error::io("stage output file", source))?;
     let written = write(&stage, &file).and_then(|()| {
         file.sync_all()
-            .map_err(|source| Error::io("sync database backup", source))
+            .map_err(|source| Error::io("sync output file", source))
     });
     drop(file);
     let result = written.and_then(|()| {
         check_backup_cancelled(cancel)?;
         if file_identity(&parent)? != file_identity(&open_directory(&directory)?)? {
             return Err(Error::InvalidMessage(
-                "The backup directory changed. Choose the destination again.".into(),
+                "The output directory changed. Choose the destination again.".into(),
             ));
         }
         publish(&parent, &stage, &target).map_err(|source| {
             if source.kind() == std::io::ErrorKind::AlreadyExists {
                 exists()
             } else {
-                Error::io("publish database backup", source)
+                Error::io("publish output file", source)
             }
         })
     });

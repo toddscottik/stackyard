@@ -38,6 +38,12 @@ pub async fn save_database_file(
     pick_path(window, Selection::SaveDatabase(name)).await
 }
 
+pub(crate) async fn pick_diagnostics_destination(
+    window: WebviewWindow,
+) -> Result<Option<String>, String> {
+    pick_path(window, Selection::SaveDiagnostics).await
+}
+
 enum Selection {
     ProjectParent,
     Component,
@@ -46,9 +52,18 @@ enum Selection {
     Hosts,
     CertificateDirectory,
     SaveDatabase(String),
+    SaveDiagnostics,
 }
 
 impl Selection {
+    fn save_name(&self) -> Option<&str> {
+        match self {
+            Self::SaveDatabase(name) => Some(name),
+            Self::SaveDiagnostics => Some("stackyard-diagnostics.txt"),
+            _ => None,
+        }
+    }
+
     #[cfg(any(windows, target_os = "macos"))]
     fn title(&self) -> &'static str {
         match self {
@@ -59,6 +74,7 @@ impl Selection {
             Self::Hosts => "Choose a hosts file copy",
             Self::CertificateDirectory => "Choose a folder for the certificate copy",
             Self::SaveDatabase(_) => "Choose a new database file",
+            Self::SaveDiagnostics => "Save diagnostics report",
         }
     }
 }
@@ -99,10 +115,10 @@ fn pick(window: &WebviewWindow, selection: Selection) -> Result<Option<String>, 
         unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
             let _apartment = Apartment;
-            let dialog: IFileDialog = if let Selection::SaveDatabase(name) = &selection {
+            let dialog: IFileDialog = if let Some(name) = selection.save_name() {
                 let save: IFileSaveDialog =
                     CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
-                save.SetFileName(PCWSTR(HSTRING::from(name.as_str()).as_ptr()))?;
+                save.SetFileName(PCWSTR(HSTRING::from(name).as_ptr()))?;
                 save.cast()?
             } else {
                 let open: IFileOpenDialog =
@@ -115,7 +131,9 @@ fn pick(window: &WebviewWindow, selection: Selection) -> Result<Option<String>, 
                         Selection::ProjectParent | Selection::CertificateDirectory => {
                             FOS_PICKFOLDERS
                         }
-                        Selection::SaveDatabase(_) => FOS_PATHMUSTEXIST,
+                        Selection::SaveDatabase(_) | Selection::SaveDiagnostics => {
+                            FOS_PATHMUSTEXIST
+                        }
                         _ => FOS_FILEMUSTEXIST,
                     }
                     | FOS_FORCEFILESYSTEM
@@ -143,7 +161,7 @@ fn pick(_window: &WebviewWindow, selection: Selection) -> Result<Option<String>,
     use objc2_foundation::NSString;
 
     let main = MainThreadMarker::new().ok_or("Folder picker requires the main thread")?;
-    if let Selection::SaveDatabase(name) = &selection {
+    if let Some(name) = selection.save_name() {
         let panel = NSSavePanel::savePanel(main);
         panel.setTitle(Some(&NSString::from_str(selection.title())));
         panel.setNameFieldStringValue(&NSString::from_str(name));
@@ -178,7 +196,7 @@ fn pick(_window: &WebviewWindow, selection: Selection) -> Result<Option<String>,
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn pick(_window: &WebviewWindow, selection: Selection) -> Result<Option<String>, String> {
-    if let Selection::SaveDatabase(name) = selection {
+    if let Some(name) = selection.save_name() {
         return Err(format!("Enter an absolute path for {name}. The native path picker is unavailable on this target."));
     }
     Err("The native path picker is unavailable on this target. Enter an absolute path.".into())

@@ -55,6 +55,15 @@ fn require_configurable(
     Ok(())
 }
 
+fn require_cleanup_idle(tasks: &TaskBoard) -> Result<()> {
+    if tasks.has_running() {
+        return Err(Error::InvalidMessage(
+            "Wait for background operations to finish before removing components.".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn serve(data_dir: &Path) -> Result<()> {
     let data_dir = prepare_data_dir(data_dir)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -339,8 +348,21 @@ async fn dispatch(
         Command::RefreshUpdates => Ok(Outcome::Updates {
             notices: refresh_updates(data_dir)?,
         }),
-        Command::CleanupUnused => Ok(Outcome::Updates {
-            notices: cleanup_unused(data_dir)?,
+        Command::CleanupUnused => {
+            require_cleanup_idle(tasks)?;
+            Ok(Outcome::Updates {
+                notices: cleanup_unused(data_dir)?,
+            })
+        }
+        Command::PreviewCleanup => Ok(Outcome::CleanupReview {
+            review: stackyard_core::cleanup::preview(data_dir, store, tasks.has_running())?,
+        }),
+        Command::ApplyCleanup { selected } => Ok(Outcome::CleanupApplied {
+            result: stackyard_core::cleanup::apply(data_dir, store, tasks.has_running(), selected)?,
+        }),
+        Command::BuildInfo => Ok(Outcome::BuildInfo {
+            version: env!("CARGO_PKG_VERSION").into(),
+            catalog_revision: stackyard_core::catalog_revision()?,
         }),
         Command::NoteExternal {
             package_id,
@@ -352,6 +374,7 @@ async fn dispatch(
             control::start_dependency(tasks, data_dir, project_id, DepAction::Recover, None, scope)
         }
         Command::RemovePackage { package_id } => {
+            require_cleanup_idle(tasks)?;
             remove_package(data_dir, package_id)?;
             Ok(Outcome::Packages {
                 packages: store.list_packages()?,

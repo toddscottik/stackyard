@@ -52,6 +52,10 @@ pub fn load_catalog() -> Result<CatalogFile> {
         .map_err(|err| Error::InvalidMessage(format!("bundled catalog is invalid: {err}")))
 }
 
+pub fn catalog_revision() -> Result<u32> {
+    Ok(load_catalog()?.revision)
+}
+
 pub fn find_package(id: &str) -> Result<CatalogPackage> {
     load_catalog()?
         .packages
