@@ -71,7 +71,11 @@ fn probe(port: u16) {
         Duration::from_secs(2),
     )
     .unwrap();
-    assert_eq!(result.version, "1.6.8");
+    // Windows acceptance uses the pinned 1.6.8 archive. An explicitly verified
+    // external test binary can declare its expected version on other targets.
+    let version =
+        std::env::var("STACKYARD_TEST_MEMCACHED_VERSION").unwrap_or_else(|_| "1.6.8".into());
+    assert_eq!(result.version, version);
     assert!(result.roundtrip_verified && result.cleanup_verified);
 }
 

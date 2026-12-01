@@ -141,6 +141,20 @@ export type Front = {
 };
 export type Logs = { offset: number; nextOffset: number; text: string };
 export type UpdateNotice = { kind: string; subject: string; detail: string };
+export type CacheInstance = {
+  id: string;
+  package_id: string;
+  port: number;
+  state: string;
+  detail: string;
+};
+export type CacheStatus = { instances: CacheInstance[]; managedAvailable: boolean };
+export type MemcachedProbe = {
+  endpoint: { address: string; port: number };
+  version: string;
+  roundtrip_verified: boolean;
+  cleanup_verified: boolean;
+};
 export type DbInstance = {
   id: string;
   engine: string;
@@ -311,4 +325,10 @@ export const api = {
   diagnostics: () => invoke<string>("export_diagnostics"),
   updates: () => invoke<UpdateNotice[]>("list_updates"),
   cleanupUnused: () => invoke<UpdateNotice[]>("cleanup_unused"),
+  caches: () => invoke<CacheStatus>("caches_status"),
+  createCache: (packageId: string, port: number) => invoke<CacheInstance[]>("cache_create", { packageId, port }),
+  startCache: (instanceId: string) => invoke<CacheInstance[]>("cache_start", { instanceId }),
+  stopCache: (instanceId: string) => invoke<CacheInstance[]>("cache_stop", { instanceId }),
+  forgetCache: (instanceId: string) => invoke<CacheInstance[]>("cache_forget", { instanceId }),
+  probeMemcached: (address: string, port: number) => invoke<MemcachedProbe>("memcached_probe", { address, port }),
 };

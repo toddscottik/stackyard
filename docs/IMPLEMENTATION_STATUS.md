@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 1 December 2026 after Stage 13.3 Windows PHP Stack verification.
+Updated 1 December 2026 after Stage 13.4 implementation and macOS verification.
 
 ## Completed preparation
 
@@ -17,7 +17,7 @@ Updated 1 December 2026 after Stage 13.3 Windows PHP Stack verification.
 
 | Stage | Status | Next concrete work |
 | --- | --- | --- |
-| 0: package feasibility | Partial. Windows probes accepted 31 October. Mac Node/Python/uv/pnpm payload and native launch evidence recorded 3 November in S0-MAC-PACKAGES | Resolve Mac server artifacts; preserve the accepted runtime pins. No Mac is available in the current session |
+| 0: package feasibility | Partial. Windows probes accepted 31 October. Mac Node/Python/uv/pnpm payload and native launch evidence recorded 3 November in S0-MAC-PACKAGES | Resolve Mac server artifacts and preserve the accepted runtime pins |
 | 1: foundation | Partial. Windows skeleton runs as of 1 November 2026. Mac toolchain and desktop open are pending | Finish the Mac toolchain check and open the desktop there. Then Stage 2 package providers |
 | 2: packages | Partial. Windows packages supported; Mac Node/Python/uv/pnpm entered the catalog after 3 November payload/launch checks | Complete Mac desktop selection/relocation/cleanup checks; basic payload launches do not prove the full workflow |
 | 3: project runner | Partial. Linux x86_64 process and dependency checks passed on 1 November 2026. Windows 10 and macOS 14.5 launches are pending | Run the same project and dependency flows on Windows 10 x64 and the M1 Pro |
@@ -31,7 +31,7 @@ Updated 1 December 2026 after Stage 13.3 Windows PHP Stack verification.
 | 10: Build the shared desktop workspace and activity layer | Done on Windows. Remembered workspace, resource ownership, Activity and log tail verified. Mac pending. | Run the native Mac smoke when available. |
 | 11: Create runnable projects from the desktop | Done on Windows. All four desktop starter flows passed, including FastAPI with managed CPython and reload. Mac pending. | Begin Stage 12.1 read-only import detection. Repeat desktop acceptance on macOS 14.5 arm64 when available. |
 | 12: Import applications and edit their configuration | Done on Windows. Read-only detection, checked configuration save, reload and stopped-project forget passed. Mac pending. | Repeat the desktop import checks on macOS 14.5 arm64 when available. |
-| 13: Unify components, dependencies and PHP extensions | Partial. Windows component inventory, scoped dependencies, and PHP Stack profile, download and restart checks passed. | Complete 13.4 update workflows and the Memcached server/endpoint UI. Repeat native checks on macOS. |
+| 13: Unify components, dependencies and PHP extensions | Implemented through 13.4. Windows 13.1–13.3 desktop checks passed. Stage 13.4 browser workflows and native Mac Memcached CLI/engine checks passed. | Open 13.4 in the native desktop on Windows and macOS. Mac PHP, extension and managed Memcached catalog checks are pending. |
 | 14: Complete project database workflows | Not started | A project can provision or attach a database and use its credentials without manually finding secret files. |
 | 15: Complete sites, HTTPS and desktop settings | Not started | Project Site and global Web/Data settings provide the real routing and host-integration controls. |
 | 16: Finish desktop usability and failure recovery | Not started | All delivered workflows remain usable through keyboard, navigation, cancellation, engine reconnect and offline startup. |
@@ -41,12 +41,12 @@ Updated 1 December 2026 after Stage 13.3 Windows PHP Stack verification.
 ## Open evidence gaps
 
 - Windows Apache, MySQL, and PostgreSQL launches are accepted with two integrity limits: MySQL 8.4.13 was checked with the publisher MD5 sidecar because no SHA256 sidecar was published, and PostgreSQL 18.6 ran on Windows 10 even though the upstream table names Windows Server. Details: `docs/evidence/S0-WIN-SERVERS.md`.
-- Mac runtime payload/launch evidence exists from 3 November in `docs/evidence/S0-MAC-PACKAGES.md`. This session has no Mac access (user confirmed 4 November). Integrated desktop/server/PHP checks remain pending.
+- Mac runtime payload and launch evidence is in [S0-MAC-PACKAGES](evidence/S0-MAC-PACKAGES.md). Stage 13.4 added native scope and cache checks on Sonoma arm64. Integrated desktop, PHP and managed server catalog checks remain pending.
 - No approved standalone Apache package for macOS 14.5 arm64. The Mac research found source and Windows binaries only, and no Homebrew Sonoma bottle. A relocatable arm64 archive is still a packaging gate.
 - No selected/approved MySQL package for macOS 14.5 arm64. The downloads selector was not completed, so no archive URL is recorded.
 - PostgreSQL on macOS: `postgresql-18.6-5-osx-binaries.zip` was observed with no published digest and no arm64 marker in the filename. The Windows x64 18.6 zip did launch on this machine.
 - Rust 1.99.1 is installed with rustup on this Windows machine. WebView2 runtime 156.0.4314.50 and Visual Studio 2022 Community C++ tools were already present. Mac Rust 1.99.1 is recorded in the 3 November package evidence; Xcode Command Line Tools and desktop build/open acceptance remain pending. Managed uv 0.13.6 remains an artifact-directory helper, not a system-shell install.
-- Windows PHP 8.5.11/8.5.12 and Composer 2.11.1 have publisher SHA256 checks and native launches. ServBay's publisher-verified archive supplies memcached 3.4.0; the missing PECL checksum was not invented. Memcached 1.6.8 raw TCP remains forbidden; its guarded private-socket provider passed native exclusivity/lifecycle and PHP set/get. Mac PHP/cache execution remains pending. Prior Mac pnpm/pip runtime evidence is retained.
+- Windows PHP 8.5.11/8.5.12 and Composer 2.11.1 have publisher SHA256 checks and native launches. ServBay's publisher-verified archive supplies the PHP memcached 3.4.0 client. The Windows Memcached 1.6.8 private-socket provider passed native exclusivity, lifecycle and PHP set/get. On macOS a temporary source-built Memcached 1.6.45 executable passed native cache lifecycle and probe verification. Mac catalog installation and PHP client execution remain pending. [Stage 13.4 evidence](evidence/S13-UPDATE-WORKFLOWS.md)
 
 ## Handoff format for future work
 
@@ -243,3 +243,15 @@ review, configuration save and reload. Schema 9 protects retained project
 paths after forget, and the native run verified SQLite data preservation.
 Stage 13.1 is next on the Windows baseline. Native macOS acceptance remains
 pending. [Stage 12 acceptance](evidence/S12-IMPORT.md)
+
+## Stage 13.4 coordinator handoff — 1 December 2026
+
+Components exposes separate runtime and tool updates with side-by-side
+installs. Dependencies updates a named package through the active scope,
+and PHP Stack stages compatible extension updates for a reviewed profile
+apply. Components also controls local Memcached instances and probes
+running endpoints. On macOS 14.5 arm64, the native engine passed cache
+lifecycle and endpoint verification with a disposable real server, and
+Chrome exercised the desktop views with fixture responses. The next
+implementation task is Stage 14.1. Native desktop acceptance remains open.
+[Stage 13.4 evidence](evidence/S13-UPDATE-WORKFLOWS.md)

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, errorText, formatProgress, type CatalogItem, type Installed, type PackageUse, type Project, type UpdateNotice } from "../api";
 import { useAction } from "../useAction";
 import type { ActivityController } from "./Activity";
+import { Memcached } from "./Memcached";
 import "./components.css";
 
 const groups = [
@@ -28,6 +29,8 @@ type Props = {
   projects: Project[];
   uses: PackageUse[] | undefined;
   desktop: boolean;
+  visible: boolean;
+  engineId: number | null;
   activity: ActivityController;
   onActivity: () => void;
   onRefresh: () => void;
@@ -144,19 +147,74 @@ function ExistingComponent({ desktop, packages, onRefresh }: Pick<Props, "deskto
   );
 }
 
-export function Components({ catalog, packages, desktop, projects, uses, activity, onActivity, onRefresh }: Props) {
+export function Components({ catalog, packages, desktop, visible, engineId, projects, uses, activity, onActivity, onRefresh }: Props) {
   const { states, run } = useAction();
   const [confirmDefault, setConfirmDefault] = useState<string | null>(null);
   const [confirmRemoval, setConfirmRemoval] = useState<string | null>(null);
   const [inventoryResult, setInventoryResult] = useState("");
   const [confirmCleanup, setConfirmCleanup] = useState(false);
   const [notices, setNotices] = useState<UpdateNotice[] | null>(null);
+  const [cleanupResult, setCleanupResult] = useState<UpdateNotice[]>([]);
   const installedIds = new Set(packages.map((item) => item.id));
-  const maintenance = states.maintenance;
+  const checking = states.updates;
+  const cleanup = states.cleanup;
+  const maintenancePending = checking?.pending || cleanup?.pending;
+  const catalogById = new Map(catalog.map((item) => [item.id, item]));
+  function updateKind(notice: UpdateNotice) {
+    if (notice.kind === "installable" || notice.kind === "news") return catalogById.get(notice.subject)?.kind;
+    return undefined;
+  }
+  const otherNotices = notices?.filter((notice) => {
+    const kind = updateKind(notice);
+    return notice.kind !== "dependency" && kind !== "runtime" && kind !== "tool";
+  });
   const referencesReady = desktop && uses !== undefined;
+
+  function installRow(item: CatalogItem, notice?: UpdateNotice) {
+    const entries = activity.entries.filter((entry) => entry.operation?.catalogId === item.id);
+    const active = entries.find((entry) => entry.state === "running");
+    const entry = active ?? entries[0];
+    const install = states[`install:${item.id}`];
+    const pending = install?.pending || activity.installing(item.id);
+    const operation = active?.operation;
+    const status = active?.cancelling ? "Cancelling…" : pending ? "Installing…" : entry?.state === "cancelled" ? "Install cancelled" : entry?.state === "failed" ? "Install failed" : "Available";
+    const installError = install?.error || (entry?.state === "failed" ? entry.message : "");
+    return (
+      <li key={notice ? `${notice.kind}:${notice.subject}` : item.id} className="component-entry">
+        <div className="component-entry-heading">
+          <span><strong>{item.name}</strong> <span className="mono">{item.version}</span></span>
+          <span className={pending ? "pill warn" : "pill"}>{status}</span>
+        </div>
+        <p className="hint"><span className="mono">{item.target}</span></p>
+        {notice && <p className="hint">{notice.detail}</p>}
+        {operation && (
+          <div role="status">
+            <p className="hint">{operation.message} · {formatProgress(operation.bytes, operation.total)}</p>
+            <progress aria-label={`Installing ${item.name} ${item.version}`} max={operation.total || undefined} value={operation.total ? operation.bytes : undefined} />
+          </div>
+        )}
+        <div className="row component-actions">
+          {!pending && (
+            <button type="button" className="btn" aria-label={`Install ${notice ? "update for " : ""}${item.name} ${item.version}`} disabled={!desktop} onClick={() => void run(`install:${item.id}`, async () => {
+              await activity.startInstall(item);
+              onRefresh();
+            })}>
+              {notice ? "Install update" : "Install"}
+            </button>
+          )}
+          {entry && <button type="button" className="btn" onClick={onActivity}>View activity</button>}
+        </div>
+        {installError && !pending && <p className="error" role="alert">{installError}</p>}
+      </li>
+    );
+  }
 
   return (
     <div className="pair component-layout">
+      <nav className="row component-shortcuts" aria-label="On this page">
+        <a href="#component-updates" className="btn">Component updates</a>
+        <a href="#memcached-heading" className="btn">Memcached</a>
+      </nav>
       <section className="pane" aria-labelledby="component-inventory">
         <h2 id="component-inventory">Component inventory</h2>
         {!desktop && <p className="empty">Connect to the engine to manage components.</p>}
@@ -264,95 +322,65 @@ export function Components({ catalog, packages, desktop, projects, uses, activit
                     </li>
                   );
                 })}
-                {available.map((item) => {
-                  const entries = activity.entries.filter((entry) => entry.operation?.catalogId === item.id);
-                  const active = entries.find((entry) => entry.state === "running");
-                  const entry = active ?? entries[0];
-                  const install = states[`install:${item.id}`];
-                  const pending = install?.pending || activity.installing(item.id);
-                  const operation = active?.operation;
-                  const status = active?.cancelling ? "Cancelling…" : pending ? "Installing…" : entry?.state === "cancelled" ? "Install cancelled" : entry?.state === "failed" ? "Install failed" : "Available";
-                  const installError = install?.error || (entry?.state === "failed" ? entry.message : "");
-                  return (
-                    <li key={item.id} className="component-entry">
-                      <div className="component-entry-heading">
-                        <span><strong>{item.name}</strong> <span className="mono">{item.version}</span></span>
-                        <span className={pending ? "pill warn" : "pill"}>{status}</span>
-                      </div>
-                      <p className="hint"><span className="mono">{item.target}</span></p>
-                      {operation && (
-                        <div role="status">
-                          <p className="hint">{operation.message} · {formatProgress(operation.bytes, operation.total)}</p>
-                          <progress aria-label={`Installing ${item.name} ${item.version}`} max={operation.total || undefined} value={operation.total ? operation.bytes : undefined} />
-                        </div>
-                      )}
-                      <div className="row component-actions">
-                        {!pending && (
-                          <button type="button" className="btn" aria-label={`Install ${item.name} ${item.version}`} disabled={!desktop} onClick={() => void run(`install:${item.id}`, async () => {
-                            await activity.startInstall(item);
-                            onRefresh();
-                          })}>
-                            Install
-                          </button>
-                        )}
-                        {entry && <button type="button" className="btn" onClick={onActivity}>View activity</button>}
-                      </div>
-                      {installError && !pending && <p className="error" role="alert">{installError}</p>}
-                    </li>
-                  );
-                })}
+                {available.map((item) => installRow(item))}
               </ul>
             </section>
           );
         })}
       </section>
       <div className="component-sidebar">
-        <ExistingComponent desktop={desktop} packages={packages} onRefresh={onRefresh} />
         <section className="pane" aria-labelledby="component-updates">
-          <h2 id="component-updates">Updates and cleanup</h2>
-          <p className="hint">Install another version alongside the current one, then switch the selection in the project's Dependencies tab.</p>
-          <div className="row component-actions">
-            <button type="button" className="btn" disabled={!desktop || maintenance?.pending} onClick={() => void run("maintenance", async () => {
-              setConfirmCleanup(false);
-              setNotices(await api.updates());
-            })}>
-              Check updates
-            </button>
-            <button type="button" className="btn" disabled={!referencesReady || maintenance?.pending} onClick={() => setConfirmCleanup(true)}>
-              Remove unused packages
-            </button>
-          </div>
-          {confirmCleanup && referencesReady && (
-            <>
-              <p className="hint">Remove unused managed packages from disk?</p>
-              <div className="row component-actions">
-                <button type="button" className="btn" disabled={maintenance?.pending} onClick={() => void run("maintenance", async () => {
-                  setNotices(await api.cleanupUnused());
-                  setConfirmCleanup(false);
-                  onRefresh();
-                })}>
-                  Confirm cleanup
-                </button>
-                <button type="button" className="btn" disabled={maintenance?.pending} onClick={() => setConfirmCleanup(false)}>Cancel</button>
-              </div>
-            </>
-          )}
-          {maintenance?.pending && <p className="hint" role="status">Working…</p>}
-          {maintenance?.error && <p className="error" role="alert">{maintenance.error}</p>}
-          {notices?.length === 0 && <p className="empty" role="status">No notices returned.</p>}
-          {!!notices?.length && (
-            <ul className="slips" aria-label="Notices">
-              {notices.map((notice) => (
-                <li key={`${notice.kind}:${notice.subject}`} className="component-entry">
-                  <div className="component-entry-heading">
-                    <strong>{notice.subject}</strong>
-                    <span className="pill">{notice.kind}</span>
-                  </div>
-                  <p className="hint">{notice.detail}</p>
-                </li>
-              ))}
+          <h2 id="component-updates" tabIndex={-1}>Component updates</h2>
+          <p className="hint">Check the bundled catalog. Install a version alongside the current one, then select it for a scope in Dependencies.</p>
+          <button type="button" className="btn" disabled={!desktop || maintenancePending} onClick={() => void run("updates", async () => {
+            setNotices(null);
+            setNotices(await api.updates());
+          })}>{checking?.pending ? "Checking catalog…" : "Check updates"}</button>
+          {checking?.error && <p className="error" role="alert">{checking.error}</p>}
+          {([["runtime", "Runtime updates"], ["tool", "Tool updates"]] as const).map(([kind, heading]) => {
+            const updates = notices?.filter((notice) => updateKind(notice) === kind);
+            return <section className="component-group" key={kind} aria-labelledby={`updates-${kind}`}>
+              <h3 id={`updates-${kind}`}>{heading}</h3>
+              {updates?.length === 0 && <p className="empty" role="status">No updates in the bundled catalog.</p>}
+              {!!updates?.length && <ul className="slips">
+                {updates.map((notice) => {
+                  const item = catalogById.get(notice.subject);
+                  if (item && notice.kind === "installable" && !installedIds.has(item.id)) return installRow(item, notice);
+                  return <Notice key={`${notice.kind}:${notice.subject}`} notice={notice}
+                    name={item && `${roleName(item.name)} ${item.version}`}
+                    installed={Boolean(item && installedIds.has(item.id))} />;
+                })}
+              </ul>}
+            </section>;
+          })}
+          <p className="hint">Use a project’s Dependencies tab to update its packages, or PHP Stack to update its extensions.</p>
+          {!!otherNotices?.length && <details className="component-group">
+            <summary>Other notices ({otherNotices.length})</summary>
+            <ul className="slips">
+              {otherNotices.map((notice) => <Notice key={`${notice.kind}:${notice.subject}`} notice={notice} />)}
             </ul>
-          )}
+          </details>}
+        </section>
+        <Memcached enabled={desktop} visible={visible} engineId={engineId} packages={packages} onRefresh={onRefresh} />
+        <ExistingComponent desktop={desktop} packages={packages} onRefresh={onRefresh} />
+        <section className="pane" aria-labelledby="component-cleanup">
+          <h2 id="component-cleanup">Package cleanup</h2>
+          {confirmCleanup && referencesReady ? <>
+            <p className="hint">Remove unused managed packages from disk?</p>
+            <div className="row component-actions">
+              <button type="button" className="btn" disabled={maintenancePending} onClick={() => void run("cleanup", async () => {
+                const results = await api.cleanupUnused();
+                setCleanupResult(results.filter((notice) => notice.kind === "cleanup"));
+                setNotices((current) => current && results.filter((notice) => notice.kind !== "cleanup"));
+                setConfirmCleanup(false);
+                onRefresh();
+              })}>{cleanup?.pending ? "Removing…" : "Confirm cleanup"}</button>
+              <button type="button" className="btn" disabled={cleanup?.pending} onClick={() => setConfirmCleanup(false)}>Cancel</button>
+            </div>
+          </> : <button type="button" className="btn" disabled={!referencesReady || maintenancePending}
+            onClick={() => { setCleanupResult([]); setConfirmCleanup(true); }}>Remove unused packages</button>}
+          {cleanup?.error && <p className="error" role="alert">{cleanup.error}</p>}
+          {cleanupResult.map((notice) => <p key={notice.subject} className="hint" role="status">{notice.detail}</p>)}
         </section>
         <section className="pane" aria-labelledby="component-external">
           <h2 id="component-external">External connections</h2>
@@ -361,4 +389,14 @@ export function Components({ catalog, packages, desktop, projects, uses, activit
       </div>
     </div>
   );
+}
+
+function Notice({ notice, name, installed = false }: { notice: UpdateNotice; name?: string; installed?: boolean }) {
+  return <li className="component-entry">
+    <div className="component-entry-heading">
+      <strong>{name ?? notice.subject}</strong>
+      <span className="pill">{installed ? "Installed" : notice.kind === "news" && name ? "Compatibility notice" : notice.kind}</span>
+    </div>
+    <p className="hint">{installed ? "Select this version in the project’s Dependencies tab." : notice.detail}</p>
+  </li>;
 }

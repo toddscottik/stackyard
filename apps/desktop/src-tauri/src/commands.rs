@@ -186,9 +186,23 @@ async fn cache_outcome(
 }
 
 #[tauri::command]
-pub async fn caches_status() -> Result<Vec<stackyard_core::CacheInstanceRecord>, String> {
-    cache_outcome(Command::CacheList).await
+pub async fn caches_status() -> Result<CacheStatusView, String> {
+    Ok(CacheStatusView {
+        instances: cache_outcome(Command::CacheList).await?,
+        managed_available: stackyard_core::memcached::managed_memcached_unavailable(
+            stackyard_core::current_target(),
+        )
+        .is_none(),
+    })
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheStatusView {
+    instances: Vec<stackyard_core::CacheInstanceRecord>,
+    managed_available: bool,
+}
+
 #[tauri::command]
 pub async fn cache_create(
     package_id: String,

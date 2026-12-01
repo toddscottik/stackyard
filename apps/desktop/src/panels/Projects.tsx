@@ -307,8 +307,14 @@ function Dependencies({ project, packages, enabled, onProject, activity, onActiv
   }, [task?.id, task?.state, task?.label, overview.refresh]);
   const actions = [
     ["install", "Install dependencies"], ["add", "Add package"], ["remove", "Remove package"],
-    ["update", "Update selected package"], ["list", "List installed"],
+    ["list", "List installed"],
   ];
+  function startDependency(action: string) {
+    return run("dependency", () => activity.startDependency({
+      projectId: project.id, action, packageName: ["list", "install"].includes(action) ? "" : packageName.trim(),
+      scope: targetDirectory, scopeId: scope?.id,
+    }));
+  }
   return (
     <section aria-label="Dependencies">
       <p className="hint">{scope?.managerDetail || project.managerDetail || "Choose a dependency scope or workspace directory."}</p>
@@ -368,12 +374,15 @@ function Dependencies({ project, packages, enabled, onProject, activity, onActiv
         {actions.map(([action, label]) => <button key={action} type="button" className="btn"
           disabled={!enabled || busy || states.dependency?.pending || (action === "install" && !overview.value) ||
             (!["list", "install"].includes(action) && !packageName.trim())}
-          onClick={() => void run("dependency", () => activity.startDependency({
-            projectId: project.id, action, packageName: ["list", "install"].includes(action) ? "" : packageName.trim(),
-            scope: targetDirectory, scopeId: scope?.id,
-          }))}>{label}</button>)}
+          onClick={() => void startDependency(action)}>{label}</button>)}
         <button type="button" className="btn ghost" onClick={onActivity}>View activity</button>
       </div>
+      <section className="block" aria-label="Dependency updates">
+        <h3>Dependency updates</h3>
+        <p className="hint">Enter a package above to update it with this scope’s package manager.</p>
+        <button type="button" className="btn" disabled={!enabled || busy || states.dependency?.pending || !packageName.trim()}
+          onClick={() => void startDependency("update")}>Update selected package</button>
+      </section>
       {overview.value && <details key={overview.value.directory} className="block">
         <summary>Dependency recovery</summary>
         {recoveringFrom ? <>

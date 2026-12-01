@@ -83,20 +83,18 @@ fn pick(_window: &WebviewWindow, directory: bool) -> Result<Option<String>, Stri
 
     let main = MainThreadMarker::new().ok_or("Folder picker requires the main thread")?;
     // AppKit owns the panel and returns a retained file URL for the selection.
-    unsafe {
-        let panel = NSOpenPanel::openPanel(main);
-        panel.setCanChooseFiles(!directory);
-        panel.setCanChooseDirectories(directory);
-        panel.setAllowsMultipleSelection(false);
-        if panel.runModal() != NSModalResponseOK {
-            return Ok(None);
-        }
-        let path = panel
-            .URL()
-            .and_then(|url| url.path())
-            .ok_or("Folder picker did not return a filesystem path")?;
-        Ok(Some(path.to_string()))
+    let panel = NSOpenPanel::openPanel(main);
+    panel.setCanChooseFiles(!directory);
+    panel.setCanChooseDirectories(directory);
+    panel.setAllowsMultipleSelection(false);
+    if panel.runModal() != NSModalResponseOK {
+        return Ok(None);
     }
+    let path = panel
+        .URL()
+        .and_then(|url| url.path())
+        .ok_or("Folder picker did not return a filesystem path")?;
+    Ok(Some(path.to_string()))
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]

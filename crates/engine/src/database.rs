@@ -922,5 +922,4 @@ mod tests {
         assert!(!dir.join("secrets").exists());
         let _ = fs::remove_dir_all(dir);
     }
-
 }

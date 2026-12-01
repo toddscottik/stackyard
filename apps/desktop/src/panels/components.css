@@ -9,6 +9,10 @@
   gap: var(--gap);
 }
 
+.row.component-shortcuts {
+  display: none;
+}
+
 .component-group {
   margin-top: 20px;
 }
@@ -73,10 +77,16 @@
   margin-bottom: 4px;
 }
 
-.component-path-field {
+.component-path-field,
+.component-endpoint-fields {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.component-endpoint-fields .field {
+  flex: 1 1 105px;
+  min-width: 0;
 }
 
 .component-path-field .input {
@@ -84,8 +94,18 @@
   min-width: 0;
 }
 
-@media (max-width: 1050px) {
+@media (max-width: 800px) {
   .pair.component-layout {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .row.component-shortcuts {
+    display: flex;
+    margin: 0;
+  }
+
+  .component-shortcuts .btn {
+    color: var(--text);
+    text-decoration: none;
   }
 }

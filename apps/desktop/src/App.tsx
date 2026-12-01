@@ -134,6 +134,7 @@ export function App() {
         {enabled ? <ResourceNotice name="component catalog" resource={catalog} /> : null}
         {enabled ? <ResourceNotice name="component references" resource={componentUses} /> : null}
         <Components catalog={catalog.value ?? []} packages={packages.value ?? []} desktop={enabled}
+          visible={section === "components"} engineId={engineId}
           projects={known ?? []} uses={componentUses.error ? undefined : componentUses.value ?? undefined}
           activity={activity} onActivity={() => setSection("activity")}
           onRefresh={() => { packages.refresh(); componentUses.refresh(); projects.refresh(); }} />

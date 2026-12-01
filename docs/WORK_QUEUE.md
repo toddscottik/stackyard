@@ -1,6 +1,6 @@
 # Work queue
 
-The coordinator owns this file. Status is separate from stage completion. Claim a task by setting an owner and status before assigning writes. Stage 0 Windows probes and integration were completed on 31 October 2026. Mac execution remains blocked on the M1 Pro.
+The coordinator owns this file. Status is separate from stage completion. Claim a task by setting an owner and status before assigning writes. Stage 0 Windows probes and integration were completed on 31 October 2026.
 
 | ID | Status / owner | Scope and writable paths | Acceptance / dependency |
 | --- | --- | --- | --- |
@@ -21,9 +21,9 @@ All workers may read existing documentation. Runtime caches and test data belong
 
 `scripts/verification/windows/runtimes.ps1`, `scripts/verification/windows/servers.ps1`, and `scripts/verification/macos/packages.sh` exist. Each provides help, explicit paths or ports, non-destructive defaults, and structured results. Do not treat missing software or a compiler as a passed check.
 
-## Remaining work - 6 November 2026
+## Remaining work — 1 December 2026
 
-Stages 13.1 through 13.3 passed their Windows component, dependency and PHP Stack checks. Stage 13.4 update workflows and Memcached server controls are next. Earlier target checks remain pending. Detailed tasks, acceptance, ownership boundaries and handoffs are in DEVELOPMENT_PLAN.md.
+Stage 13.4 implementation is complete. Windows 13.4 desktop checks and macOS PHP, managed catalog and native desktop checks are pending. The next implementation task is Stage 14.1, fleet instance administration and project connections. See [the development plan](DEVELOPMENT_PLAN.md).
 
 | ID | Status / owner | Bounded scope | Dependency |
 | --- | --- | --- | --- |
@@ -32,8 +32,8 @@ Stages 13.1 through 13.3 passed their Windows component, dependency and PHP Stac
 | S10-DESKTOP | Done on Windows / coordinator | Tasks 10.1-10.4. Workspace, resources, activity and logs. | Native smoke and regression gates passed. Mac pending. See S10-DESKTOP.md. |
 | S11-CREATE | Done on Windows / coordinator; Mac pending | Versioned recipes, safe plan and apply, and four desktop starter flows | All four starter flows passed, including managed CPython download and FastAPI reload. See S11-CREATE.md. |
 | S12-IMPORT | Done on Windows / coordinator; Mac pending | Bounded detection and launch suggestions, configuration review and safe stopped-project forget | Native desktop and CLI flows passed. See S12-IMPORT.md. |
-| S13-COMPONENTS | Partial / coordinator | 13.1 through 13.3 verified on Windows. Execute 13.4 update workflows and Memcached server controls. | [Components](evidence/S13-COMPONENTS.md), [dependency recovery](evidence/S13-DEPENDENCY-RECOVERY.md), and [PHP Stack](evidence/S13-PHP-STACK.md). macOS remains pending. |
-| S14-DATABASES | Waiting / unassigned | Complete project database workflows; execute tasks 14.1–14.4 and its acceptance checks | Stages 9–10 and 12; existing Stage 6 providers. |
+| S13-COMPONENTS | Implemented / coordinator, target checks pending | 13.1–13.3 verified on Windows. Stage 13.4 update workflows and Memcached controls passed browser checks. Native Mac cache lifecycle and endpoint checks passed with an explicit test binary. | [Components](evidence/S13-COMPONENTS.md), [dependency recovery](evidence/S13-DEPENDENCY-RECOVERY.md), [PHP Stack](evidence/S13-PHP-STACK.md), and [update workflows](evidence/S13-UPDATE-WORKFLOWS.md). |
+| S14-DATABASES | Ready / unassigned | Complete project database workflows and acceptance for 14.1–14.4 | Stages 9–10 and 12 and existing Stage 6 providers. |
 | S15-WEB | Waiting / unassigned | Complete sites, HTTPS and desktop settings; execute tasks 15.1–15.4 and its acceptance checks | Stages 9–10 and 12; 8A PHP integration and existing Stage 5. |
 | S16-USABILITY | Waiting / unassigned | Finish desktop usability and failure recovery; execute tasks 16.1–16.4 and its acceptance checks | Stages 10–15. |
 | S17-ACCEPTANCE | Waiting / unassigned | Accept the integrated app on Windows and macOS; execute tasks 17.1–17.4 and its acceptance checks | Stages 8A and 9–16; approved artifacts for every advertised target capability. |
