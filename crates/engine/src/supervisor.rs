@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use stackyard_core::{
-    append_log, load_project_manifest, log_tail, project_view, require_startable, service_launch,
+    append_log, load_project_manifest, project_view, require_startable, service_launch,
     service_log_path, start_order, Error, ProcessRecord, ProjectRecord, ProjectView, RestartPolicy,
     Result, RuntimeRole, ServiceObservationRecord, ServiceSpec, Store,
 };
@@ -126,6 +126,7 @@ impl Supervisor {
                 &service.scope_id,
                 service.runtime,
             )?;
+            stackyard_core::database_env::check_service(&self.data_dir, &project, service)?;
         }
         let cancel = Arc::new(AtomicBool::new(false));
         for id in &order {
@@ -592,6 +593,8 @@ impl Supervisor {
             }
             let launch = service_launch(&self.data_dir, project, service, port, &service.command)?;
             self.observe(project, service, "pending", None)?;
+            let log_offset = (!launch.has_database_credentials)
+                .then(|| std::fs::metadata(&log_path).map_or(0, |meta| meta.len()));
             let _ = append_log(
                 &log_path,
                 format!(
@@ -614,7 +617,7 @@ impl Supervisor {
                 &mut group,
                 service,
                 port,
-                &log_path,
+                log_offset.map(|offset| (log_path.as_path(), offset)),
                 cancel,
                 &self.shutdown,
                 &stop,
@@ -661,6 +664,7 @@ impl Supervisor {
                         restarts_left,
                         stop,
                         log_path,
+                        log_offset,
                     );
                     return Ok(true);
                 }
@@ -740,6 +744,7 @@ impl Supervisor {
         mut restarts_left: u32,
         stop: Arc<AtomicBool>,
         log_path: PathBuf,
+        mut log_offset: Option<u64>,
     ) {
         let supervisor = Arc::clone(self);
         let key = live_key(&project.id, &service.id);
@@ -764,7 +769,13 @@ impl Supervisor {
                     return;
                 }
                 let detail = match status {
-                    Ok(status) => format!("exited {status}\n{}", log_tail(&log_path, 800)),
+                    Ok(status) => match log_offset {
+                        Some(offset) => format!(
+                            "exited {status}\n{}",
+                            stackyard_core::log_tail_since(&log_path, offset, 800)
+                        ),
+                        None => format!("exited {status}. Output is available in the service log."),
+                    },
                     Err(err) => err.to_string(),
                 };
                 if service.restart == RestartPolicy::OnFailure
@@ -789,27 +800,32 @@ impl Supervisor {
                         supervisor.forget(&key);
                         return;
                     }
-                    let Ok(launch) = service_launch(
+                    let launch = match service_launch(
                         &supervisor.data_dir,
                         &project,
                         &service,
                         port,
                         &service.command,
-                    ) else {
-                        let _ = supervisor.mark_state(
-                            &project,
-                            &service,
-                            "failed",
-                            None,
-                            None,
-                            None,
-                            recorded_port(port),
-                            None,
-                            &detail,
-                        );
-                        supervisor.forget(&key);
-                        return;
+                    ) {
+                        Ok(launch) => launch,
+                        Err(error) => {
+                            let _ = supervisor.mark_state(
+                                &project,
+                                &service,
+                                "failed",
+                                None,
+                                None,
+                                None,
+                                recorded_port(port),
+                                None,
+                                &error.to_string(),
+                            );
+                            supervisor.forget(&key);
+                            return;
+                        }
                     };
+                    log_offset = (!launch.has_database_credentials)
+                        .then(|| std::fs::metadata(&log_path).map_or(0, |meta| meta.len()));
                     let _ = supervisor.observe(&project, &service, "pending", None);
                     let Ok(mut next) = group::spawn_grouped_scoped(
                         &launch.program,
@@ -837,7 +853,7 @@ impl Supervisor {
                         &mut next,
                         &service,
                         port,
-                        &log_path,
+                        log_offset.map(|offset| (log_path.as_path(), offset)),
                         &AtomicBool::new(false),
                         &supervisor.shutdown,
                         &stop,
@@ -1109,12 +1125,12 @@ fn wait_ready(
     group: &mut GroupProcess,
     service: &ServiceSpec,
     port: u16,
-    log_path: &Path,
+    log: Option<(&Path, u64)>,
     cancel: &AtomicBool,
     shutdown: &AtomicBool,
     stop: &AtomicBool,
 ) -> Wait {
-    readiness::wait_ready(group, service, port, log_path, cancel, shutdown, stop)
+    readiness::wait_ready(group, service, port, log, cancel, shutdown, stop)
 }
 
 fn reserve_port(requested: u16) -> Result<u16> {

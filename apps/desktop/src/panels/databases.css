@@ -1,0 +1,88 @@
+.database-layout,
+.database-entry,
+.database-review,
+.project-databases {
+  overflow-wrap: anywhere;
+}
+
+.database-entry {
+  border-top: 1px solid var(--rule);
+  padding-block: 12px;
+}
+
+.database-entry-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 6px;
+}
+
+.database-entry p.hint,
+.database-fields p.hint {
+  margin: 0 0 6px;
+}
+
+.database-fields {
+  display: grid;
+  justify-items: start;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  gap: 12px;
+}
+
+.database-fields .field {
+  width: 100%;
+}
+
+.database-review {
+  background: var(--raised);
+  padding: 16px;
+}
+
+.database-review dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 16px;
+}
+
+.database-review dd {
+  margin: 0;
+}
+
+.database-stop-impact {
+  flex-basis: 100%;
+}
+
+.project-databases details {
+  border-top: 1px solid var(--rule);
+  padding-block: 12px;
+}
+
+.project-databases details form {
+  margin-block: 12px 0;
+}
+
+.project-databases .database-credentials {
+  border-top: 0;
+  padding-block: 8px 0;
+}
+
+.database-credentials .row {
+  margin-block: 8px;
+}
+
+.database-revealed dt {
+  color: var(--muted);
+}
+
+.database-revealed dd {
+  margin: 2px 0 10px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}

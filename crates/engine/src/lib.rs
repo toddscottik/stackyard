@@ -4,6 +4,7 @@ mod cache;
 mod control;
 mod create;
 mod database;
+mod database_probe;
 mod endpoint;
 mod forget;
 mod front;
@@ -227,6 +228,19 @@ async fn dispatch(
                     package_id: instance.package_id,
                 }
             }));
+            uses.extend(
+                store
+                    .list_db_instances()?
+                    .into_iter()
+                    .filter_map(|instance| {
+                        Some(stackyard_core::ScopeSelectionRecord {
+                            project_id: instance.id,
+                            scope_id: String::new(),
+                            role: "database instance".into(),
+                            package_id: instance.package_id?,
+                        })
+                    }),
+            );
             Ok(Outcome::PackageUses { uses })
         }
         Command::ValidateComponent { role, path } => Ok(Outcome::ComponentVersion {
@@ -648,6 +662,10 @@ async fn dispatch(
         Command::WriteHosts { path } => front.write_hosts(Path::new(path)),
         Command::DbList => databases.list(),
         Command::DbCreate { engine, port } => databases.create(engine, *port),
+        Command::DbPlanCreate { package_id, port } => Ok(Outcome::DbCreatePlan {
+            plan: databases.plan_create(package_id, *port)?,
+        }),
+        Command::DbCreatePlanned { plan } => databases.create_planned(plan),
         Command::DbStart { instance_id } => databases.start(instance_id),
         Command::DbStop { instance_id } => databases.stop(instance_id),
         Command::DbAdd {
@@ -655,6 +673,11 @@ async fn dispatch(
             project_id,
             name,
         } => databases.add(instance_id, project_id, name),
+        Command::DbProvision {
+            instance_id,
+            project_id,
+            name,
+        } => databases.provision(instance_id, project_id, name),
         Command::DbBackup {
             instance_id,
             database,
@@ -689,8 +712,41 @@ async fn dispatch(
                 other => other,
             })
         }
+        Command::DbCheck {
+            project_id,
+            connection_id,
+        } => databases.check(project_id, connection_id.as_deref()),
+        Command::DbCredentials {
+            project_id,
+            connection_id,
+        } => Ok(Outcome::DbCredentials {
+            credentials: stackyard_core::database_env::credentials(
+                data_dir,
+                project_id,
+                connection_id,
+            )?,
+        }),
+        Command::DbMappings { project_id } => Ok(Outcome::DbMappings {
+            mappings: stackyard_core::database_env::mappings(data_dir, project_id)?,
+        }),
+        Command::DbAddMapping {
+            project_id,
+            mapping,
+        } => Ok(Outcome::DbMappings {
+            mappings: stackyard_core::database_env::add_mapping(data_dir, project_id, mapping)?,
+        }),
+        Command::DbRemoveMapping {
+            project_id,
+            service_id,
+            variable,
+        } => Ok(Outcome::DbMappings {
+            mappings: stackyard_core::database_env::remove_mapping(
+                data_dir, project_id, service_id, variable,
+            )?,
+        }),
         Command::DbMigrate => databases.migrate(),
         Command::SqliteUse { project_id, path } => databases.sqlite_use(project_id, path),
+        Command::SqliteSelect { project_id, path } => databases.sqlite_select(project_id, path),
         Command::SqliteBackup {
             project_id,
             destination,

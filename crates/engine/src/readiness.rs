@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use stackyard_core::{log_tail, ReadinessSpec, ServiceSpec};
+use stackyard_core::{log_tail_since, ReadinessSpec, ServiceSpec};
 
 use crate::group::GroupProcess;
 
@@ -36,11 +36,17 @@ pub(crate) fn wait_ready(
     group: &mut GroupProcess,
     service: &ServiceSpec,
     port: u16,
-    log_path: &Path,
+    log: Option<(&Path, u64)>,
     cancel: &AtomicBool,
     shutdown: &AtomicBool,
     stop: &AtomicBool,
 ) -> Wait {
+    let detail_output = || {
+        log.map_or_else(
+            || "Output is available in the service log.".into(),
+            |(path, offset)| log_tail_since(path, offset, 800),
+        )
+    };
     let started = Instant::now();
     let timeout = match &service.readiness {
         ReadinessSpec::Http { timeout_secs, .. } | ReadinessSpec::Tcp { timeout_secs } => {
@@ -63,10 +69,7 @@ pub(crate) fn wait_ready(
             Ok(Some(status)) => {
                 group.finish_io();
                 return Wait::Exited {
-                    detail: format!(
-                        "exited {status} before readiness\n{}",
-                        log_tail(log_path, 800)
-                    ),
+                    detail: format!("exited {status} before readiness\n{}", detail_output()),
                     reaped: true,
                     http_status,
                 };
@@ -122,7 +125,7 @@ pub(crate) fn wait_ready(
                     },
                     timeout.as_millis(),
                     http_status.map_or_else(|| "not observed".into(), |status| status.to_string()),
-                    log_tail(log_path, 800)
+                    detail_output()
                 ),
                 reaped: false,
                 http_status,

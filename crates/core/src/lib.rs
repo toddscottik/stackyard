@@ -10,6 +10,7 @@ mod client;
 pub mod configuration;
 pub mod create;
 mod database;
+pub mod database_env;
 pub mod dependency_overview;
 mod deps;
 pub mod detect;
@@ -41,9 +42,9 @@ pub use apache::{
 pub use catalog::{catalog_for_host, current_target, find_package, CatalogPackage};
 pub use client::{ensure_engine, roundtrip, roundtrip_within};
 pub use database::{
-    contained_sqlite, random_secret, read_secret, redact, require_empty_data_dir, require_ident,
-    sqlite_backup, sqlite_init, sqlite_read, sqlite_write, write_secret, DEFAULT_MYSQL_PORT,
-    DEFAULT_POSTGRES_PORT,
+    check_sqlite, contained_sqlite, random_secret, read_secret, redact, require_empty_data_dir,
+    require_ident, sqlite_backup, sqlite_init, sqlite_read, sqlite_write, write_secret,
+    DbCreatePlan, DEFAULT_MYSQL_PORT, DEFAULT_POSTGRES_PORT,
 };
 pub use deps::{
     manifest_fingerprint, plan_dependency, plan_dependency_with, resolve_manager, scope_dir,
@@ -57,7 +58,8 @@ pub use install::{
     select_for_project, validate_component, Progress, DEFAULT_PROJECT,
 };
 pub use logs::{
-    append_log, log_tail, read_log, read_log_follow, service_log_path, FollowLogChunk, LogChunk,
+    append_log, log_tail, log_tail_since, read_log, read_log_follow, service_log_path,
+    FollowLogChunk, LogChunk,
 };
 pub use manifest::{
     load_manifest, parse_manifest, start_order, EndpointProtocol, EndpointSpec,

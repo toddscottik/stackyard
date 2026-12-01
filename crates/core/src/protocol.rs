@@ -257,6 +257,13 @@ pub enum Command {
         engine: String,
         port: u16,
     },
+    DbPlanCreate {
+        package_id: String,
+        port: u16,
+    },
+    DbCreatePlanned {
+        plan: crate::database::DbCreatePlan,
+    },
     DbStart {
         instance_id: String,
     },
@@ -264,6 +271,11 @@ pub enum Command {
         instance_id: String,
     },
     DbAdd {
+        instance_id: String,
+        project_id: String,
+        name: String,
+    },
+    DbProvision {
         instance_id: String,
         project_id: String,
         name: String,
@@ -296,8 +308,32 @@ pub enum Command {
         project_id: String,
         name: String,
     },
+    DbCheck {
+        project_id: String,
+        connection_id: Option<String>,
+    },
+    DbCredentials {
+        project_id: String,
+        connection_id: String,
+    },
+    DbMappings {
+        project_id: String,
+    },
+    DbAddMapping {
+        project_id: String,
+        mapping: crate::database_env::DbMapping,
+    },
+    DbRemoveMapping {
+        project_id: String,
+        service_id: String,
+        variable: String,
+    },
     DbMigrate,
     SqliteUse {
+        project_id: String,
+        path: String,
+    },
+    SqliteSelect {
         project_id: String,
         path: String,
     },
@@ -445,6 +481,15 @@ pub enum Outcome {
     },
     Databases {
         view: DbView,
+    },
+    DbCreatePlan {
+        plan: crate::database::DbCreatePlan,
+    },
+    DbCredentials {
+        credentials: crate::database_env::DbCredentials,
+    },
+    DbMappings {
+        mappings: Vec<crate::database_env::DbMapping>,
     },
     Updates {
         notices: Vec<crate::updates::UpdateNotice>,

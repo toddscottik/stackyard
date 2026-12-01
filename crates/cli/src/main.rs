@@ -1175,6 +1175,18 @@ fn print_outcome(outcome: &Outcome) {
                 );
             }
         }
+        Outcome::DbCreatePlan { plan } => println!(
+            "{} {} 127.0.0.1:{} {}",
+            plan.engine, plan.version, plan.port, plan.data_dir
+        ),
+        Outcome::DbCredentials { .. } => {
+            println!("Database credentials require an explicit desktop action.")
+        }
+        Outcome::DbMappings { mappings } => {
+            for mapping in mappings {
+                println!("{} {}", mapping.service_id, mapping.variable);
+            }
+        }
         Outcome::Databases { view } => {
             println!("{}", view.message);
             if view.instances.is_empty() {

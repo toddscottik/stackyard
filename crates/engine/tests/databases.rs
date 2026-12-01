@@ -1,7 +1,5 @@
 //! Disposable MySQL, PostgreSQL, and SQLite on this machine.
-//! Windows and macOS runners do not compile this test.
-
-#![cfg(target_os = "linux")]
+//! PostgreSQL 14.1 acceptance accepts explicitly selected native binaries.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -319,11 +317,774 @@ async fn mysql_postgres_and_sqlite_keep_a_row_across_restart_and_restore() {
     assert!(after.instances.iter().any(|row| row.state == "running"));
 }
 
+#[cfg(target_os = "linux")]
 struct StorePath;
 
+#[cfg(target_os = "linux")]
 impl StorePath {
     fn from_message(message: &str, engine: &Path, id: &str) -> PathBuf {
         let _ = message;
         engine.join("databases").join(id).join("data")
+    }
+}
+
+async fn import_fixture(engine: &Engine, name: &str) -> PathBuf {
+    let project = engine.dir.join(name);
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir(project.join("public")).unwrap();
+    fs::write(
+        project.join("stackyard.toml"),
+        format!("schema = 1\nname = \"{name}\"\n\n[site]\nroot = \"public\"\n"),
+    )
+    .unwrap();
+    roundtrip(
+        &engine.dir,
+        EngineCommand::ImportProject {
+            path: project.display().to_string(),
+        },
+    )
+    .await
+    .expect("import database fixture");
+    project
+}
+
+#[tokio::test]
+async fn sqlite_selection_and_check_preserve_an_existing_database() {
+    let engine = Engine::start();
+    engine.ready().await;
+    let project = import_fixture(&engine, "sqlite-fixture").await;
+    let file = project.join("existing.sqlite");
+    stackyard_core::sqlite_init(&file).unwrap();
+    stackyard_core::sqlite_write(&file, 1, "user data").unwrap();
+    let bytes = fs::read(&file).unwrap();
+    let selected = call(
+        &engine.dir,
+        EngineCommand::SqliteSelect {
+            project_id: "sqlite-fixture".into(),
+            path: "existing.sqlite".into(),
+        },
+    )
+    .await;
+    assert_eq!(selected.sqlite[0].path, file.to_str().unwrap());
+    let checked = call(
+        &engine.dir,
+        EngineCommand::DbCheck {
+            project_id: "sqlite-fixture".into(),
+            connection_id: None,
+        },
+    )
+    .await;
+    assert!(checked.message.contains("readable"));
+    assert_eq!(fs::read(file).unwrap(), bytes);
+    call(
+        &engine.dir,
+        EngineCommand::SqliteSelect {
+            project_id: "sqlite-fixture".into(),
+            path: "data/new.sqlite".into(),
+        },
+    )
+    .await;
+    assert_eq!(
+        fs::metadata(project.join("data/new.sqlite")).unwrap().len(),
+        0
+    );
+    #[cfg(unix)]
+    {
+        let outside = engine.dir.join("external-data");
+        fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, project.join("linked")).unwrap();
+        let rejected = roundtrip(
+            &engine.dir,
+            EngineCommand::SqliteSelect {
+                project_id: "sqlite-fixture".into(),
+                path: "linked/missing/new.sqlite".into(),
+            },
+        )
+        .await;
+        assert!(rejected
+            .unwrap_err()
+            .to_string()
+            .contains("inside the project"));
+        assert!(fs::read_dir(outside).unwrap().next().is_none());
+    }
+}
+
+#[tokio::test]
+async fn reviewed_postgres_instance_keeps_its_package_and_project_data() {
+    let (Some(primary), Some(other)) = (
+        std::env::var_os("STACKYARD_TEST_POSTGRES"),
+        std::env::var_os("STACKYARD_TEST_POSTGRES_OTHER"),
+    ) else {
+        eprintln!("Native PostgreSQL workflow skipped. Set STACKYARD_TEST_POSTGRES and STACKYARD_TEST_POSTGRES_OTHER.");
+        return;
+    };
+    let engine = Engine::start();
+    engine.ready().await;
+    for name in ["alpha", "beta"] {
+        import_fixture(&engine, name).await;
+    }
+    let primary = PathBuf::from(primary);
+    let store = stackyard_core::Store::open(&engine.dir).unwrap();
+    for (id, executable) in [
+        ("postgres-reviewed", primary.clone()),
+        ("postgres-default", other.into()),
+    ] {
+        let output = std::process::Command::new(&executable)
+            .arg("--version")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let version = String::from_utf8(output.stdout)
+            .unwrap()
+            .split_whitespace()
+            .nth(2)
+            .unwrap()
+            .to_string();
+        let package_dir = engine.dir.join("packages").join(id);
+        fs::create_dir_all(&package_dir).unwrap();
+        store
+            .insert_package(&stackyard_core::PackageRecord {
+                id: id.into(),
+                kind: "server".into(),
+                name: "postgres".into(),
+                version,
+                target: stackyard_core::current_target().into(),
+                source: "managed".into(),
+                path: package_dir.display().to_string(),
+                launch: executable.display().to_string(),
+                digest: None,
+                removable: true,
+            })
+            .unwrap();
+    }
+    store
+        .select_package(
+            stackyard_core::DEFAULT_PROJECT,
+            "postgres",
+            "postgres-default",
+        )
+        .unwrap();
+
+    let plan = match roundtrip(
+        &engine.dir,
+        EngineCommand::DbPlanCreate {
+            package_id: "postgres-reviewed".into(),
+            port: 0,
+        },
+    )
+    .await
+    .unwrap()
+    {
+        Outcome::DbCreatePlan { plan } => plan,
+        other => panic!("expected instance plan, got {other:?}"),
+    };
+    assert!(!plan.requires_download);
+    assert!(!Path::new(&plan.data_dir).exists(), "review is read-only");
+    let mut changed_plan = plan.clone();
+    changed_plan.version = "changed after review".into();
+    let changed = roundtrip(
+        &engine.dir,
+        EngineCommand::DbCreatePlanned { plan: changed_plan },
+    )
+    .await;
+    assert!(changed.unwrap_err().to_string().contains("plan changed"));
+    let occupied = std::net::TcpListener::bind(("127.0.0.1", plan.port)).unwrap();
+    let refused = roundtrip(
+        &engine.dir,
+        EngineCommand::DbCreatePlanned { plan: plan.clone() },
+    )
+    .await;
+    assert!(refused.is_err());
+    assert!(!Path::new(&plan.data_dir).exists());
+    drop(occupied);
+
+    let created = call(
+        &engine.dir,
+        EngineCommand::DbCreatePlanned { plan: plan.clone() },
+    )
+    .await;
+    let instance = &created.instances[0];
+    assert_eq!(instance.package_id.as_deref(), Some("postgres-reviewed"));
+    assert_eq!(instance.data_dir, plan.data_dir);
+    assert_eq!(
+        store
+            .get_selection(stackyard_core::DEFAULT_PROJECT, "postgres")
+            .unwrap()
+            .as_deref(),
+        Some("postgres-default")
+    );
+    let protected = roundtrip(
+        &engine.dir,
+        EngineCommand::RemovePackage {
+            package_id: "postgres-reviewed".into(),
+        },
+    )
+    .await;
+    assert!(protected
+        .unwrap_err()
+        .to_string()
+        .contains("database instance"));
+    let id = instance.id.clone();
+
+    call(
+        &engine.dir,
+        EngineCommand::DbProvision {
+            instance_id: id.clone(),
+            project_id: "alpha".into(),
+            name: "app_db".into(),
+        },
+    )
+    .await;
+    call(
+        &engine.dir,
+        EngineCommand::DbProvision {
+            instance_id: id.clone(),
+            project_id: "beta".into(),
+            name: "other_db".into(),
+        },
+    )
+    .await;
+    let duplicate = roundtrip(
+        &engine.dir,
+        EngineCommand::DbProvision {
+            instance_id: id.clone(),
+            project_id: "beta".into(),
+            name: "app_db".into(),
+        },
+    )
+    .await;
+    assert!(duplicate
+        .unwrap_err()
+        .to_string()
+        .contains("already recorded"));
+    let binding = store
+        .bindings_for_instance(&id)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.project_id == "alpha")
+        .unwrap();
+    let password = fs::read_to_string(&binding.secret_path).unwrap();
+    let psql = primary.with_file_name(if cfg!(windows) { "psql.exe" } else { "psql" });
+    let sql = |query: &str| {
+        let output = std::process::Command::new(&psql)
+            .env("PGPASSWORD", &password)
+            .args([
+                "-X",
+                "-w",
+                "-A",
+                "-t",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-h",
+                "127.0.0.1",
+                "-p",
+                &plan.port.to_string(),
+                "-U",
+                "app_db",
+                "-d",
+                "app_db",
+                "-c",
+                query,
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(
+        sql("SELECT count(*) FROM pg_tables WHERE schemaname='public'").trim(),
+        "0"
+    );
+    sql("CREATE TABLE app_data (key integer PRIMARY KEY, note text); INSERT INTO app_data VALUES (1, 'persisted');");
+    let external = call(
+        &engine.dir,
+        EngineCommand::DbAttach {
+            project_id: "beta".into(),
+            engine: "postgres".into(),
+            host: "127.0.0.1".into(),
+            port: plan.port,
+            database: "app_db".into(),
+            user: "app_db".into(),
+            password: password.clone(),
+        },
+    )
+    .await;
+    assert!(!format!("{external:?}").contains(&password));
+    for (project, connection) in [("alpha", "app_db"), ("beta", "external-app_db")] {
+        assert!(call(
+            &engine.dir,
+            EngineCommand::DbCheck {
+                project_id: project.into(),
+                connection_id: Some(connection.into()),
+            }
+        )
+        .await
+        .message
+        .contains("succeeded"));
+    }
+    let detached = call(
+        &engine.dir,
+        EngineCommand::DbDetach {
+            project_id: "beta".into(),
+            connection_id: "external-app_db".into(),
+        },
+    )
+    .await;
+    assert_eq!(detached.instances[0].state, "running");
+    let invalid_password = "wrong:password?'with quotes";
+    call(
+        &engine.dir,
+        EngineCommand::DbAttach {
+            project_id: "beta".into(),
+            engine: "postgres".into(),
+            host: "127.0.0.1".into(),
+            port: plan.port,
+            database: "app_db".into(),
+            user: "app_db".into(),
+            password: invalid_password.into(),
+        },
+    )
+    .await;
+    let failed = roundtrip(
+        &engine.dir,
+        EngineCommand::DbCheck {
+            project_id: "beta".into(),
+            connection_id: Some("external-app_db".into()),
+        },
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(failed.contains("Connection check failed"));
+    assert!(!failed.contains(invalid_password));
+    call(
+        &engine.dir,
+        EngineCommand::DbStop {
+            instance_id: id.clone(),
+        },
+    )
+    .await;
+    let offline = roundtrip(
+        &engine.dir,
+        EngineCommand::DbCheck {
+            project_id: "alpha".into(),
+            connection_id: Some("app_db".into()),
+        },
+    )
+    .await;
+    assert!(offline.unwrap_err().to_string().contains("Start"));
+    let restarted = call(&engine.dir, EngineCommand::DbStart { instance_id: id }).await;
+    assert_eq!(
+        restarted.instances[0].package_id.as_deref(),
+        Some("postgres-reviewed")
+    );
+    assert_eq!(
+        sql("SELECT note FROM app_data WHERE key=1").trim(),
+        "persisted"
+    );
+    assert_eq!(
+        sql("SELECT count(*) FROM pg_tables WHERE tablename='stackyard_probe'").trim(),
+        "0"
+    );
+}
+
+#[tokio::test]
+async fn native_service_mappings_use_the_driver_url_and_keep_credentials_out_of_controls() {
+    use stackyard_core::database_env::{DbMapping, DbValue};
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let (Some(postgres), Some(node)) = (
+        std::env::var_os("STACKYARD_TEST_POSTGRES"),
+        std::env::var_os("STACKYARD_TEST_SCOPE_NODE"),
+    ) else {
+        eprintln!("Native database mapping test needs PostgreSQL and Node fixture paths.");
+        return;
+    };
+    let engine = Engine::start();
+    engine.ready().await;
+    for (role, path) in [("postgres", postgres.clone()), ("node", node)] {
+        roundtrip(
+            &engine.dir,
+            EngineCommand::UseExisting {
+                role: role.into(),
+                path: PathBuf::from(path).display().to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let project = engine.dir.join("mapped");
+    fs::create_dir_all(&project).unwrap();
+    let manifest = r#"schema = 2
+name = "mapped"
+[[scope]]
+id = "app"
+directory = "."
+runtime = "node"
+manager = "npm"
+lockfile_root = "."
+[[service]]
+id = "driver"
+scope = "app"
+command = ["node", "fixture.mjs"]
+readiness = {kind = "process", grace_ms = 600}
+[service.env]
+app_clash = "manifest value"
+[[service]]
+id = "other"
+scope = "app"
+command = ["node", "fixture.mjs"]
+readiness = {kind = "process", grace_ms = 600}
+"#;
+    fs::write(project.join("stackyard.toml"), manifest).unwrap();
+    let psql =
+        PathBuf::from(postgres).with_file_name(if cfg!(windows) { "psql.exe" } else { "psql" });
+    fs::write(project.join("fixture-psql"), psql.display().to_string()).unwrap();
+    // The app reads only its injected environment, then runs libpq through the verified local client.
+    fs::write(project.join("fixture.mjs"), r#"import { readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+if (process.env.STACKYARD_SERVICE === "other") {
+    if (process.env.APP_DATABASE_URL || process.env.APP_DB_HOST || process.env.APP_SQLITE_PATH) process.exit(21);
+} else {
+    if (process.env.APP_DB_HOST !== "127.0.0.1" || !process.env.APP_SQLITE_PATH.endsWith("local.sqlite")) process.exit(22);
+    const uri = new URL(process.env.APP_DATABASE_URL);
+    if (uri.protocol !== "postgresql:") process.exit(23);
+    const query = "CREATE TABLE IF NOT EXISTS mapped_fixture (id integer PRIMARY KEY, note text); "
+        + "INSERT INTO mapped_fixture VALUES (1, 'created'), (2, 'temporary') ON CONFLICT DO NOTHING; "
+        + "UPDATE mapped_fixture SET note='mapped data' WHERE id=1; DELETE FROM mapped_fixture WHERE id=2; "
+        + "SELECT note FROM mapped_fixture WHERE id=1;";
+    const run = spawnSync(readFileSync("fixture-psql", "utf8"), ["-X", "-w", "-A", "-t", "-v", "ON_ERROR_STOP=1"], {
+        input: query, encoding: "utf8", env: { ...process.env, PGHOST: uri.hostname, PGPORT: uri.port,
+            PGUSER: decodeURIComponent(uri.username), PGPASSWORD: decodeURIComponent(uri.password),
+            PGDATABASE: decodeURIComponent(uri.pathname.slice(1)), PGCONNECT_TIMEOUT: "3" },
+    });
+    if (run.status !== 0 || !run.stdout.includes("mapped data")) process.exit(24);
+}
+writeFileSync(process.env.STACKYARD_SERVICE + ".verified", "passed");
+setInterval(() => {}, 1000);
+"#).unwrap();
+    roundtrip(
+        &engine.dir,
+        EngineCommand::ImportProject {
+            path: project.display().to_string(),
+        },
+    )
+    .await
+    .unwrap();
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let database = call(
+        &engine.dir,
+        EngineCommand::DbCreate {
+            engine: "postgres".into(),
+            port,
+        },
+    )
+    .await;
+    let instance_id = database.instances[0].id.clone();
+    call(
+        &engine.dir,
+        EngineCommand::DbProvision {
+            instance_id: instance_id.clone(),
+            project_id: "mapped".into(),
+            name: "app_db".into(),
+        },
+    )
+    .await;
+    call(
+        &engine.dir,
+        EngineCommand::SqliteSelect {
+            project_id: "mapped".into(),
+            path: "local.sqlite".into(),
+        },
+    )
+    .await;
+
+    let store = stackyard_core::Store::open(&engine.dir).unwrap();
+    let binding = store.bindings_for_instance(&instance_id).unwrap().remove(0);
+    let generated = fs::read_to_string(binding.secret_path).unwrap();
+    let password = " a:/?#@%+'пароль ";
+    let mut change = Command::new(&psql)
+        .env("PGPASSWORD", generated)
+        .args([
+            "-X",
+            "-w",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-h",
+            "127.0.0.1",
+            "-p",
+            &port.to_string(),
+            "-U",
+            "app_db",
+            "-d",
+            "app_db",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    writeln!(
+        change.stdin.take().unwrap(),
+        "ALTER ROLE app_db PASSWORD '{}';",
+        password.replace('\'', "''")
+    )
+    .unwrap();
+    assert!(change.wait().unwrap().success());
+
+    call(
+        &engine.dir,
+        EngineCommand::DbAttach {
+            project_id: "mapped".into(),
+            engine: "postgres".into(),
+            host: "127.0.0.1".into(),
+            port,
+            database: "app_db".into(),
+            user: "app_db".into(),
+            password: password.into(),
+        },
+    )
+    .await;
+    let Outcome::DbCredentials { credentials } = roundtrip(
+        &engine.dir,
+        EngineCommand::DbCredentials {
+            project_id: "mapped".into(),
+            connection_id: "external-app_db".into(),
+        },
+    )
+    .await
+    .unwrap() else {
+        panic!("expected deliberate credential reply")
+    };
+    assert_eq!(credentials.password, password);
+    assert!(credentials.url.contains("%20a%3A%2F%3F%23%40%25%2B%27"));
+    assert!(!format!("{credentials:?}").contains(password));
+    let mapping = |variable: &str, connection: Option<&str>, value| EngineCommand::DbAddMapping {
+        project_id: "mapped".into(),
+        mapping: DbMapping {
+            service_id: "driver".into(),
+            variable: variable.into(),
+            connection_id: connection.map(str::to_owned),
+            value,
+        },
+    };
+    for (variable, message) in [
+        ("APP_CLASH", "conflicts with the manifest"),
+        ("PATH", "reserved"),
+        ("lowercase", "uppercase"),
+    ] {
+        let result = roundtrip(
+            &engine.dir,
+            mapping(variable, Some("app_db"), DbValue::Host),
+        )
+        .await;
+        assert!(result.unwrap_err().to_string().contains(message));
+    }
+    roundtrip(
+        &engine.dir,
+        mapping("APP_DB_HOST", Some("app_db"), DbValue::Host),
+    )
+    .await
+    .unwrap();
+    roundtrip(
+        &engine.dir,
+        mapping("APP_DATABASE_URL", Some("external-app_db"), DbValue::Url),
+    )
+    .await
+    .unwrap();
+    roundtrip(
+        &engine.dir,
+        mapping("APP_SQLITE_PATH", None, DbValue::SqlitePath),
+    )
+    .await
+    .unwrap();
+    let duplicate = roundtrip(
+        &engine.dir,
+        mapping("APP_DATABASE_URL", Some("app_db"), DbValue::Host),
+    )
+    .await;
+    assert!(duplicate
+        .unwrap_err()
+        .to_string()
+        .contains("already assigns"));
+    assert_eq!(
+        fs::read_to_string(project.join("stackyard.toml")).unwrap(),
+        manifest
+    );
+    let mappings = roundtrip(
+        &engine.dir,
+        EngineCommand::DbMappings {
+            project_id: "mapped".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!format!("{mappings:?}").contains(password));
+
+    roundtrip(
+        &engine.dir,
+        EngineCommand::StartProject {
+            project_id: "mapped".into(),
+        },
+    )
+    .await
+    .unwrap();
+    wait_for_mapped_services(&engine, &project, "mapped").await;
+    for id in ["driver", "other"] {
+        fs::remove_file(project.join(format!("{id}.verified"))).unwrap();
+    }
+    roundtrip(
+        &engine.dir,
+        EngineCommand::RestartProject {
+            project_id: "mapped".into(),
+        },
+    )
+    .await
+    .unwrap();
+    wait_for_mapped_services(&engine, &project, "mapped").await;
+    let Outcome::Task { id, .. } = roundtrip(
+        &engine.dir,
+        EngineCommand::Exec {
+            project_id: "mapped".into(),
+            service_id: "driver".into(),
+            args: vec![
+                "node".into(),
+                "-e".into(),
+                "console.log(process.env.APP_DATABASE_URL); process.exit(2)".into(),
+            ],
+        },
+    )
+    .await
+    .unwrap() else {
+        panic!("expected exec task")
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let Outcome::Task { state, message, .. } = roundtrip(
+            &engine.dir,
+            EngineCommand::DepStatus {
+                operation_id: id.clone(),
+            },
+        )
+        .await
+        .unwrap() else {
+            panic!("expected exec task status")
+        };
+        if state == "failed" {
+            assert!(message.contains("exec log"));
+            assert!(!message.contains(&credentials.url));
+            assert!(!message.contains(password));
+            break;
+        }
+        assert_eq!(state, "running");
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let Outcome::Diagnostics { report } = roundtrip(&engine.dir, EngineCommand::Diagnostics)
+        .await
+        .unwrap()
+    else {
+        panic!("expected diagnostics")
+    };
+    assert!(!report.contains(&credentials.url) && !report.contains(password));
+    roundtrip(
+        &engine.dir,
+        EngineCommand::StopProject {
+            project_id: "mapped".into(),
+        },
+    )
+    .await
+    .unwrap();
+    call(
+        &engine.dir,
+        EngineCommand::DbDetach {
+            project_id: "mapped".into(),
+            connection_id: "external-app_db".into(),
+        },
+    )
+    .await;
+    let start = || EngineCommand::StartProject {
+        project_id: "mapped".into(),
+    };
+    let missing = roundtrip(&engine.dir, start()).await;
+    assert!(missing
+        .unwrap_err()
+        .to_string()
+        .contains("external-app_db is missing"));
+    roundtrip(
+        &engine.dir,
+        EngineCommand::DbRemoveMapping {
+            project_id: "mapped".into(),
+            service_id: "driver".into(),
+            variable: "APP_DATABASE_URL".into(),
+        },
+    )
+    .await
+    .unwrap();
+    call(
+        &engine.dir,
+        EngineCommand::DbStop {
+            instance_id: instance_id.clone(),
+        },
+    )
+    .await;
+    let stopped = roundtrip(&engine.dir, start()).await;
+    assert!(stopped
+        .unwrap_err()
+        .to_string()
+        .contains(&format!("Start {instance_id}")));
+    roundtrip(
+        &engine.dir,
+        EngineCommand::DbRemoveMapping {
+            project_id: "mapped".into(),
+            service_id: "driver".into(),
+            variable: "APP_DB_HOST".into(),
+        },
+    )
+    .await
+    .unwrap();
+    fs::remove_file(project.join("local.sqlite")).unwrap();
+    let missing_file = roundtrip(&engine.dir, start()).await;
+    assert!(missing_file
+        .unwrap_err()
+        .to_string()
+        .contains("SQLite file is missing"));
+}
+
+async fn wait_for_mapped_services(engine: &Engine, project: &Path, project_id: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+    loop {
+        let Outcome::Project { project: state } = roundtrip(
+            &engine.dir,
+            EngineCommand::ProjectStatus {
+                project_id: project_id.into(),
+            },
+        )
+        .await
+        .unwrap() else {
+            panic!("expected project")
+        };
+        assert!(
+            !state.services.iter().any(|item| item.state == "failed"),
+            "{state:?}"
+        );
+        if state.services.iter().all(|item| item.state == "running") {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{state:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    for id in ["driver", "other"] {
+        assert_eq!(
+            fs::read_to_string(project.join(format!("{id}.verified"))).unwrap(),
+            "passed"
+        );
     }
 }

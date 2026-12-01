@@ -994,6 +994,7 @@ pub async fn restart_front() -> Result<FrontView, String> {
 pub struct DbInstanceView {
     id: String,
     engine: String,
+    package_id: Option<String>,
     port: i64,
     data_dir: String,
     state: String,
@@ -1039,6 +1040,7 @@ fn databases_view(outcome: Outcome) -> Result<DatabasesView, String> {
                 .map(|row| DbInstanceView {
                     id: row.id,
                     engine: row.engine,
+                    package_id: row.package_id,
                     port: row.port,
                     data_dir: show_path(row.data_dir),
                     state: row.state,
@@ -1080,8 +1082,19 @@ pub async fn databases_status() -> Result<DatabasesView, String> {
 }
 
 #[tauri::command]
-pub async fn database_create(engine: String, port: u16) -> Result<DatabasesView, String> {
-    databases_view(call_within(Command::DbCreate { engine, port }, Duration::from_secs(180)).await?)
+pub async fn database_plan_create(
+    package_id: String,
+    port: u16,
+) -> Result<stackyard_core::DbCreatePlan, String> {
+    match call(Command::DbPlanCreate { package_id, port }).await? {
+        Outcome::DbCreatePlan { plan } => Ok(plan),
+        other => Err(format!("unexpected engine reply: {other:?}")),
+    }
+}
+
+#[tauri::command]
+pub async fn database_create(plan: stackyard_core::DbCreatePlan) -> Result<DatabasesView, String> {
+    databases_view(call_within(Command::DbCreatePlanned { plan }, Duration::from_secs(180)).await?)
 }
 
 #[derive(Serialize)]
@@ -1112,7 +1125,122 @@ pub async fn database_start(instance_id: String) -> Result<DatabasesView, String
 
 #[tauri::command]
 pub async fn database_stop(instance_id: String) -> Result<DatabasesView, String> {
-    databases_view(call(Command::DbStop { instance_id }).await?)
+    databases_view(call_within(Command::DbStop { instance_id }, Duration::from_secs(15)).await?)
+}
+
+#[tauri::command]
+pub async fn database_add(
+    instance_id: String,
+    project_id: String,
+    name: String,
+) -> Result<DatabasesView, String> {
+    databases_view(
+        call_within(
+            Command::DbProvision {
+                instance_id,
+                project_id,
+                name,
+            },
+            Duration::from_secs(30),
+        )
+        .await?,
+    )
+}
+
+#[tauri::command]
+pub async fn database_check(
+    project_id: String,
+    connection_id: Option<String>,
+) -> Result<DatabasesView, String> {
+    databases_view(
+        call_within(
+            Command::DbCheck {
+                project_id,
+                connection_id,
+            },
+            Duration::from_secs(10),
+        )
+        .await?,
+    )
+}
+
+#[tauri::command]
+pub async fn database_credentials(
+    project_id: String,
+    connection_id: String,
+) -> Result<stackyard_core::database_env::DbCredentials, String> {
+    match call(Command::DbCredentials {
+        project_id,
+        connection_id,
+    })
+    .await?
+    {
+        Outcome::DbCredentials { credentials } => Ok(credentials),
+        _ => Err("The engine did not return database credentials".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn database_copy(
+    project_id: String,
+    connection_id: String,
+    url: bool,
+) -> Result<(), String> {
+    let credentials = database_credentials(project_id, connection_id).await?;
+    let value = if url {
+        credentials.url
+    } else {
+        credentials.password
+    };
+    tauri::async_runtime::spawn_blocking(move || crate::clipboard::write(value))
+        .await
+        .map_err(|_| "Could not complete the clipboard write".to_string())?
+}
+
+fn database_mapping_rows(
+    outcome: Outcome,
+) -> Result<Vec<stackyard_core::database_env::DbMapping>, String> {
+    match outcome {
+        Outcome::DbMappings { mappings } => Ok(mappings),
+        _ => Err("The engine did not return database mappings".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn database_mappings(
+    project_id: String,
+) -> Result<Vec<stackyard_core::database_env::DbMapping>, String> {
+    database_mapping_rows(query(Command::DbMappings { project_id }).await?)
+}
+
+#[tauri::command]
+pub async fn database_add_mapping(
+    project_id: String,
+    mapping: stackyard_core::database_env::DbMapping,
+) -> Result<Vec<stackyard_core::database_env::DbMapping>, String> {
+    database_mapping_rows(
+        call(Command::DbAddMapping {
+            project_id,
+            mapping,
+        })
+        .await?,
+    )
+}
+
+#[tauri::command]
+pub async fn database_remove_mapping(
+    project_id: String,
+    service_id: String,
+    variable: String,
+) -> Result<Vec<stackyard_core::database_env::DbMapping>, String> {
+    database_mapping_rows(
+        call(Command::DbRemoveMapping {
+            project_id,
+            service_id,
+            variable,
+        })
+        .await?,
+    )
 }
 
 #[tauri::command]
@@ -1155,7 +1283,7 @@ pub async fn database_detach(
 
 #[tauri::command]
 pub async fn sqlite_use(project_id: String, path: String) -> Result<DatabasesView, String> {
-    databases_view(call(Command::SqliteUse { project_id, path }).await?)
+    databases_view(call(Command::SqliteSelect { project_id, path }).await?)
 }
 
 #[derive(Serialize)]

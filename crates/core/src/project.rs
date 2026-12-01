@@ -63,13 +63,25 @@ pub struct ProjectView {
     pub scopes: Vec<ScopeView>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Launch {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub working_directory: PathBuf,
     pub env: Vec<(String, String)>,
     pub env_remove: Vec<String>,
+    pub has_database_credentials: bool,
+}
+
+impl std::fmt::Debug for Launch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Launch")
+            .field("program", &self.program)
+            .field("args", &self.args)
+            .field("working_directory", &self.working_directory)
+            .field("env_remove", &self.env_remove)
+            .finish_non_exhaustive()
+    }
 }
 
 pub fn environment_dir(data_dir: &Path, project_id: &str) -> PathBuf {
@@ -360,12 +372,15 @@ pub fn service_launch(
     if service.runtime == RuntimeRole::Python && python != runtime_path {
         env.push(("VIRTUAL_ENV".to_string(), env_dir.display().to_string()));
     }
+    let db_env = crate::database_env::resolve(data_dir, project, service)?;
+    env.extend(db_env.entries);
     Ok(Launch {
         program,
         args,
         working_directory,
         env,
         env_remove,
+        has_database_credentials: db_env.has_credentials,
     })
 }
 

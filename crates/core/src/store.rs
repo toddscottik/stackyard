@@ -6,7 +6,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::error::{Error, Result};
 use crate::protocol::{validate_setting_key, validate_setting_value};
 
-const SCHEMA_VERSION: u32 = 9;
+const SCHEMA_VERSION: u32 = 11;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ScopeSelectionRecord {
@@ -69,6 +69,8 @@ pub struct DbInstanceRecord {
     pub state: String,
     pub pid: Option<i64>,
     pub identity: Option<String>,
+    #[serde(default)]
+    pub package_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1068,6 +1070,51 @@ impl Store {
             tx.commit()
                 .map_err(|source| Error::database("commit migration 9", source))?;
         }
+        if self.schema_version()? < 10 {
+            let tx = self
+                .conn
+                .unchecked_transaction()
+                .map_err(|source| Error::database("begin migration 10", source))?;
+            tx.execute_batch(
+                "ALTER TABLE db_instances ADD COLUMN package_id TEXT REFERENCES packages(id);
+                 UPDATE db_instances SET package_id = (
+                     SELECT packages.id FROM selections JOIN packages ON packages.id = selections.package_id
+                     WHERE selections.project_id = 'default' AND selections.role = db_instances.engine
+                       AND packages.kind = 'server' AND packages.name = db_instances.engine
+                 );",
+            )
+            .map_err(|source| Error::database("apply migration 10", source))?;
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (10, ?1)",
+                params![now_unix()],
+            )
+            .map_err(|source| Error::database("record migration 10", source))?;
+            tx.commit()
+                .map_err(|source| Error::database("commit migration 10", source))?;
+        }
+        if self.schema_version()? < 11 {
+            let tx = self
+                .conn
+                .unchecked_transaction()
+                .map_err(|source| Error::database("begin migration 11", source))?;
+            tx.execute_batch(
+                "CREATE TABLE database_service_mappings (
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                service_id TEXT NOT NULL,
+                variable TEXT NOT NULL COLLATE NOCASE,
+                mapping TEXT NOT NULL,
+                PRIMARY KEY (project_id, service_id, variable)
+            );",
+            )
+            .map_err(|source| Error::database("apply migration 11", source))?;
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (11, ?1)",
+                params![now_unix()],
+            )
+            .map_err(|source| Error::database("record migration 11", source))?;
+            tx.commit()
+                .map_err(|source| Error::database("commit migration 11", source))?;
+        }
         Ok(())
     }
 
@@ -1212,13 +1259,14 @@ impl Store {
     pub fn upsert_db_instance(&self, record: &DbInstanceRecord) -> Result<()> {
         self.conn
             .execute(
-                "INSERT INTO db_instances (id, engine, port, data_dir, secret_path, state, pid, identity)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                "INSERT INTO db_instances (id, engine, port, data_dir, secret_path, state, pid, identity, package_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                  ON CONFLICT(id) DO UPDATE SET
                     state = excluded.state,
                     pid = excluded.pid,
                     identity = excluded.identity,
-                    port = excluded.port",
+                    port = excluded.port,
+                    package_id = excluded.package_id",
                 params![
                     record.id,
                     record.engine,
@@ -1227,7 +1275,8 @@ impl Store {
                     record.secret_path,
                     record.state,
                     record.pid,
-                    record.identity
+                    record.identity,
+                    record.package_id,
                 ],
             )
             .map_err(|source| Error::database("write database instance", source))?;
@@ -1238,7 +1287,7 @@ impl Store {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, engine, port, data_dir, secret_path, state, pid, identity
+                "SELECT id, engine, port, data_dir, secret_path, state, pid, identity, package_id
                  FROM db_instances ORDER BY id",
             )
             .map_err(|source| Error::database("prepare database instances", source))?;
@@ -1262,6 +1311,65 @@ impl Store {
             .into_iter()
             .filter(|row| row.instance_id == instance_id)
             .collect())
+    }
+
+    pub(crate) fn db_binding(
+        &self,
+        project_id: &str,
+        connection_id: &str,
+    ) -> Result<Option<DbBindingRecord>> {
+        self.conn.query_row(
+            "SELECT project_id, connection_id, instance_id, engine, host, port, database_name, user_name, secret_path, external
+             FROM db_bindings WHERE project_id = ?1 AND connection_id = ?2",
+            params![project_id, connection_id], map_db_binding,
+        ).optional().map_err(|source| Error::database("read database connection", source))
+    }
+
+    pub(crate) fn db_mappings(
+        &self,
+        project_id: &str,
+        service_id: Option<&str>,
+    ) -> Result<Vec<crate::database_env::DbMapping>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT mapping FROM database_service_mappings WHERE project_id = ?1 AND (?2 IS NULL OR service_id = ?2)
+             ORDER BY service_id, variable",
+        ).map_err(|source| Error::database("prepare database mappings", source))?;
+        let rows = stmt
+            .query_map(params![project_id, service_id], |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(|source| Error::database("query database mappings", source))?;
+        rows.map(|row| {
+            let json = row.map_err(|source| Error::database("read database mapping", source))?;
+            serde_json::from_str(&json)
+                .map_err(|_| Error::InvalidMessage("A stored database mapping is invalid".into()))
+        })
+        .collect()
+    }
+
+    pub(crate) fn insert_db_mapping(
+        &self,
+        project_id: &str,
+        mapping: &crate::database_env::DbMapping,
+    ) -> Result<bool> {
+        let json = serde_json::to_string(mapping)
+            .map_err(|_| Error::InvalidMessage("Could not encode database mapping".into()))?;
+        self.conn.execute(
+            "INSERT INTO database_service_mappings (project_id, service_id, variable, mapping) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (project_id, service_id, variable) DO NOTHING",
+            params![project_id, mapping.service_id, mapping.variable, json],
+        ).map(|changed| changed == 1).map_err(|source| Error::database("save database mapping", source))
+    }
+
+    pub(crate) fn delete_db_mapping(
+        &self,
+        project_id: &str,
+        service_id: &str,
+        variable: &str,
+    ) -> Result<()> {
+        self.conn.execute("DELETE FROM database_service_mappings WHERE project_id = ?1 AND service_id = ?2 AND variable = ?3",
+            params![project_id, service_id, variable]).map_err(|source| Error::database("remove database mapping", source))?;
+        Ok(())
     }
 
     pub fn upsert_db_binding(&self, record: &DbBindingRecord) -> Result<()> {
@@ -1317,21 +1425,7 @@ impl Store {
             )
             .map_err(|source| Error::database("prepare database bindings", source))?;
         let rows = stmt
-            .query_map([], |row| {
-                let external: i64 = row.get(9)?;
-                Ok(DbBindingRecord {
-                    project_id: row.get(0)?,
-                    connection_id: row.get(1)?,
-                    instance_id: row.get(2)?,
-                    engine: row.get(3)?,
-                    host: row.get(4)?,
-                    port: row.get(5)?,
-                    database_name: row.get(6)?,
-                    user_name: row.get(7)?,
-                    secret_path: row.get(8)?,
-                    external: external != 0,
-                })
-            })
+            .query_map([], map_db_binding)
             .map_err(|source| Error::database("query database bindings", source))?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|source| Error::database("read database binding", source))
@@ -1438,6 +1532,22 @@ fn map_instance(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbInstanceRecord> {
         state: row.get(5)?,
         pid: row.get(6)?,
         identity: row.get(7)?,
+        package_id: row.get(8)?,
+    })
+}
+
+fn map_db_binding(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbBindingRecord> {
+    Ok(DbBindingRecord {
+        project_id: row.get(0)?,
+        connection_id: row.get(1)?,
+        instance_id: row.get(2)?,
+        engine: row.get(3)?,
+        host: row.get(4)?,
+        port: row.get(5)?,
+        database_name: row.get(6)?,
+        user_name: row.get(7)?,
+        secret_path: row.get(8)?,
+        external: row.get::<_, i64>(9)? != 0,
     })
 }
 
@@ -1501,7 +1611,7 @@ mod tests {
         let dir = temp_dir();
         {
             let store = Store::open(&dir).expect("open");
-            assert_eq!(store.schema_version().expect("version"), 9);
+            assert_eq!(store.schema_version().expect("version"), SCHEMA_VERSION);
             store.put("display_name", "Ada").expect("put");
             assert_eq!(
                 store.last_event().expect("event").as_deref(),
@@ -1509,7 +1619,7 @@ mod tests {
             );
         }
         let store = Store::open(&dir).expect("reopen");
-        assert_eq!(store.schema_version().expect("version"), 9);
+        assert_eq!(store.schema_version().expect("version"), SCHEMA_VERSION);
         assert_eq!(
             store.get("display_name").expect("get").as_deref(),
             Some("Ada")
@@ -1563,7 +1673,9 @@ mod tests {
                 .conn
                 .execute_batch(
                     "DROP TABLE forgotten_project_roots;
-                     DELETE FROM schema_migrations WHERE version = 9;",
+                     DROP TABLE database_service_mappings;
+                     ALTER TABLE db_instances DROP COLUMN package_id;
+                     DELETE FROM schema_migrations WHERE version >= 9;",
                 )
                 .unwrap();
         }
@@ -1576,7 +1688,7 @@ mod tests {
         }
         {
             let store = Store::open(&dir).unwrap();
-            assert_eq!(store.schema_version().unwrap(), 9);
+            assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
             store
                 .conn
                 .execute_batch(
@@ -1682,6 +1794,8 @@ mod tests {
                 .conn
                 .execute_batch(
                     "DROP TABLE forgotten_project_roots;
+                     DROP TABLE database_service_mappings;
+                     ALTER TABLE db_instances DROP COLUMN package_id;
                      DROP TABLE scope_selections;
                      DROP TABLE scope_selection_history;
                      DROP TABLE scope_environments;
@@ -1703,7 +1817,7 @@ mod tests {
         }
         {
             let store = Store::open(&dir).unwrap();
-            assert_eq!(store.schema_version().unwrap(), 9);
+            assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
             assert_eq!(
                 store.get_selection("legacy", "python").unwrap().as_deref(),
                 Some("python-old")
@@ -1750,6 +1864,51 @@ mod tests {
         assert_eq!(std::fs::read(active).unwrap(), b"unchanged-active-pointer");
         drop(store);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn migration10_keeps_database_paths_and_pins_the_current_package() {
+        let dir = temp_dir();
+        {
+            let store = Store::open(&dir).unwrap();
+            store
+                .insert_package(&PackageRecord {
+                    id: "postgres-fixture".into(),
+                    kind: "server".into(),
+                    name: "postgres".into(),
+                    version: "16.8".into(),
+                    target: crate::current_target().into(),
+                    source: "existing".into(),
+                    path: "/external".into(),
+                    launch: "/external/postgres".into(),
+                    digest: None,
+                    removable: false,
+                })
+                .unwrap();
+            store
+                .select_package(crate::DEFAULT_PROJECT, "postgres", "postgres-fixture")
+                .unwrap();
+            store.conn.execute_batch("DROP TABLE database_service_mappings;
+                ALTER TABLE db_instances DROP COLUMN package_id;
+                DELETE FROM schema_migrations WHERE version >= 10;
+                INSERT INTO db_instances VALUES ('postgres-15432', 'postgres', 15432, 'retained-data', 'retained-secret', 'stopped', NULL, NULL);
+                INSERT INTO db_instances VALUES ('mysql-13306', 'mysql', 13306, 'another-data', 'another-secret', 'stopped', NULL, NULL);").unwrap();
+        }
+        let store = Store::open(&dir).unwrap();
+        let postgres = store.get_db_instance("postgres-15432").unwrap().unwrap();
+        assert_eq!(postgres.data_dir, "retained-data");
+        assert_eq!(postgres.secret_path, "retained-secret");
+        assert_eq!(postgres.package_id.as_deref(), Some("postgres-fixture"));
+        assert_eq!(
+            store
+                .get_db_instance("mysql-13306")
+                .unwrap()
+                .unwrap()
+                .package_id,
+            None
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

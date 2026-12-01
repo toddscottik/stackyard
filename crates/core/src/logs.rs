@@ -191,6 +191,10 @@ fn generation_at(file: &File, path: &Path, offset: u64) -> Result<String> {
 }
 
 pub fn log_tail(path: &Path, limit: usize) -> String {
+    log_tail_since(path, 0, limit)
+}
+
+pub fn log_tail_since(path: &Path, offset: u64, limit: usize) -> String {
     let Ok(file) = File::open(path) else {
         return String::new();
     };
@@ -198,7 +202,7 @@ pub fn log_tail(path: &Path, limit: usize) -> String {
         return String::new();
     };
     let len = meta.len();
-    let start = len.saturating_sub(limit as u64);
+    let start = if offset > len { 0 } else { offset }.max(len.saturating_sub(limit as u64));
     read_open(file, start, limit)
         .map(|chunk| chunk.text)
         .unwrap_or_default()

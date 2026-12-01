@@ -158,10 +158,20 @@ export type MemcachedProbe = {
 export type DbInstance = {
   id: string;
   engine: string;
+  packageId: string | null;
   port: number;
   dataDir: string;
   state: string;
   pid: number | null;
+};
+export type DbCreatePlan = {
+  packageId: string;
+  engine: string;
+  version: string;
+  target: string;
+  port: number;
+  dataDir: string;
+  requiresDownload: boolean;
 };
 export type DbBinding = {
   projectId: string;
@@ -175,6 +185,9 @@ export type DbBinding = {
   external: boolean;
 };
 export type SqliteFile = { projectId: string; path: string };
+export type DbCredentials = { url: string; password: string };
+export type DbValue = "url" | "host" | "port" | "database" | "user" | "password" | "sqlite_path";
+export type DbMapping = { serviceId: string; variable: string; connectionId: string | null; value: DbValue };
 export type Databases = {
   instances: DbInstance[];
   bindings: DbBinding[];
@@ -271,6 +284,7 @@ export const api = {
   packageUses: () => invoke<PackageUse[]>("list_package_uses"),
   discoverComponents: () => invoke<{ role: string; path: string }[]>("discover_components"),
   pickComponentFile: () => invoke<string | null>("pick_component_file"),
+  pickSqliteFile: () => invoke<string | null>("pick_sqlite_file"),
   validateComponent: (role: string, path: string) => invoke<string>("validate_component", { role, path }),
   removePackage: (packageId: string) => invoke<void>("remove_package", { packageId }),
   catalog: () => invoke<CatalogItem[]>("list_catalog"),
@@ -307,9 +321,17 @@ export const api = {
   openSite: (url: string) => invoke<void>("open_site", { url }),
   discover: () => invoke<Array<{ role: string; path: string }>>("discover_runtimes"),
   databases: () => invoke<Databases>("databases_status"),
-  createDatabase: (engine: string, port: number) => invoke<Databases>("database_create", { engine, port }),
+  planDatabase: (packageId: string, port: number) => invoke<DbCreatePlan>("database_plan_create", { packageId, port }),
+  createDatabase: (plan: DbCreatePlan) => invoke<Databases>("database_create", { plan }),
   startDatabase: (instanceId: string) => invoke<Databases>("database_start", { instanceId }),
   stopDatabase: (instanceId: string) => invoke<Databases>("database_stop", { instanceId }),
+  addDatabase: (instanceId: string, projectId: string, name: string) => invoke<Databases>("database_add", { instanceId, projectId, name }),
+  checkDatabase: (projectId: string, connectionId: string | null) => invoke<Databases>("database_check", { projectId, connectionId }),
+  databaseCredentials: (projectId: string, connectionId: string) => invoke<DbCredentials>("database_credentials", { projectId, connectionId }),
+  copyDatabaseCredential: (projectId: string, connectionId: string, url: boolean) => invoke<void>("database_copy", { projectId, connectionId, url }),
+  databaseMappings: (projectId: string) => invoke<DbMapping[]>("database_mappings", { projectId }),
+  addDatabaseMapping: (projectId: string, mapping: DbMapping) => invoke<DbMapping[]>("database_add_mapping", { projectId, mapping }),
+  removeDatabaseMapping: (projectId: string, serviceId: string, variable: string) => invoke<DbMapping[]>("database_remove_mapping", { projectId, serviceId, variable }),
   attachDatabase: (input: {
     projectId: string;
     engine: string;

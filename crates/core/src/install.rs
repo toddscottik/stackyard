@@ -522,6 +522,16 @@ pub fn remove_package(data_dir: &Path, id: &str) -> Result<()> {
     }
     let path = PathBuf::from(&package.path);
     if store
+        .list_db_instances()?
+        .iter()
+        .any(|instance| instance.package_id.as_deref() == Some(id))
+    {
+        return Err(Error::NotRemovable {
+            id: id.to_string(),
+            reason: "a database instance still uses this server package".into(),
+        });
+    }
+    if store
         .list_cache_instances()?
         .iter()
         .any(|instance| instance.package_id == id)

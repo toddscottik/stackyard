@@ -13,9 +13,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use stackyard_core::{
-    contained_sqlite, port_is_free, random_secret, read_secret, redact, require_empty_data_dir,
-    require_ident, sqlite_backup, sqlite_init, sqlite_read, sqlite_write, write_secret, Error,
-    Outcome, Result, Store, DEFAULT_MYSQL_PORT, DEFAULT_POSTGRES_PORT,
+    check_sqlite, contained_sqlite, port_is_free, random_secret, read_secret, redact,
+    require_empty_data_dir, require_ident, sqlite_backup, sqlite_init, sqlite_read, sqlite_write,
+    write_secret, DbCreatePlan, Error, Outcome, Result, Store, DEFAULT_MYSQL_PORT,
+    DEFAULT_POSTGRES_PORT,
 };
 
 use crate::group::{self, GroupProcess};
@@ -48,6 +49,7 @@ impl Databases {
     }
 
     pub fn list(&self) -> Result<Outcome> {
+        self.reconcile_instances()?;
         self.view("databases")
     }
 
@@ -56,14 +58,31 @@ impl Databases {
     }
 
     pub fn create(&self, engine: &str, port: u16) -> Result<Outcome> {
-        let engine = match engine {
-            "mysql" | "postgres" => engine,
-            other => {
-                return Err(Error::InvalidMessage(format!(
-                    "database engine {other:?} must be mysql or postgres"
-                )))
-            }
-        };
+        require_server(engine, "server")?;
+        let package = self.default_package(engine)?;
+        let plan = self.plan_create(&package, port)?;
+        self.create_planned(&plan)
+    }
+
+    pub fn plan_create(&self, package_id: &str, port: u16) -> Result<DbCreatePlan> {
+        let store = Store::open(&self.data_dir)?;
+        let (engine, version, target, requires_download) =
+            if let Some(package) = store.get_package(package_id)? {
+                require_server(&package.name, &package.kind)?;
+                self.package_binary(package_id, &package.name)?;
+                (package.name, package.version, package.target, false)
+            } else {
+                let package = stackyard_core::catalog_for_host()?
+                    .into_iter()
+                    .find(|package| package.id == package_id)
+                    .ok_or_else(|| Error::PackageNotFound {
+                        id: package_id.into(),
+                    })?;
+                require_server(&package.name, &package.kind)?;
+                (package.name, package.version, package.target, true)
+            };
+        let instances = store.list_db_instances()?;
+        let available = |port| !instances.iter().any(|row| row.port == i64::from(port));
         let port = if port == 0 {
             let start = if engine == "mysql" {
                 DEFAULT_MYSQL_PORT
@@ -71,7 +90,7 @@ impl Databases {
                 DEFAULT_POSTGRES_PORT
             };
             (start..start + 20)
-                .find(|port| port_is_free(*port))
+                .find(|port| available(*port) && port_is_free(*port))
                 .ok_or_else(|| Error::InvalidMessage("no free database port".to_string()))?
         } else {
             if !(1024..65535).contains(&port) {
@@ -79,44 +98,84 @@ impl Databases {
                     "database port must be a high port".to_string(),
                 ));
             }
-            if !port_is_free(port) {
-                stackyard_core::require_free(port)?;
+            if !available(port) {
+                return Err(Error::InvalidMessage(format!(
+                    "port {port} belongs to a recorded database instance"
+                )));
             }
+            stackyard_core::require_free(port)?;
             port
         };
-        let id = format!("{engine}-{port}");
-        let root = self.data_dir.join("databases").join(&id);
-        let data = root.join("data");
-        let server = self.server_binary(engine)?;
+        let data = self
+            .data_dir
+            .join("databases")
+            .join(format!("{engine}-{port}"))
+            .join("data");
         require_empty_data_dir(&data)?;
-        fs::create_dir_all(&root)
+        Ok(DbCreatePlan {
+            package_id: package_id.to_string(),
+            engine,
+            version,
+            target,
+            port,
+            data_dir: plain_path(&data).display().to_string(),
+            requires_download,
+        })
+    }
+
+    pub fn create_planned(&self, reviewed: &DbCreatePlan) -> Result<Outcome> {
+        let plan = self.plan_create(&reviewed.package_id, reviewed.port)?;
+        if plan.requires_download {
+            return Err(Error::InvalidMessage(
+                "Install the reviewed database server package first".into(),
+            ));
+        }
+        if plan
+            != (DbCreatePlan {
+                requires_download: false,
+                ..reviewed.clone()
+            })
+        {
+            return Err(Error::InvalidMessage(
+                "The database plan changed. Review the instance again.".into(),
+            ));
+        }
+        let id = format!("{}-{}", plan.engine, plan.port);
+        let data = PathBuf::from(&plan.data_dir);
+        let server = self.package_binary(&plan.package_id, &plan.engine)?;
+        fs::create_dir_all(data.parent().expect("planned database directory"))
             .map_err(|source| Error::io("create database directory", source))?;
         let secret = random_secret()?;
         let secret_path = write_secret(&self.data_dir.join("secrets"), &id, &secret)?;
-        if engine == "mysql" {
+        if plan.engine == "mysql" {
             init_mysql(&server, &data)?;
         } else {
-            init_postgres(&server, &data, &secret_path, port)?;
+            init_postgres(&server, &data, &secret_path, plan.port)?;
         }
         let mut record = stackyard_core::DbInstanceRecord {
             id: id.clone(),
-            engine: engine.to_string(),
-            port: i64::from(port),
-            data_dir: plain_path(&data).display().to_string(),
+            engine: plan.engine,
+            port: i64::from(plan.port),
+            data_dir: plan.data_dir,
             secret_path: secret_path.display().to_string(),
             state: "stopped".to_string(),
             pid: None,
             identity: None,
+            package_id: Some(plan.package_id),
         };
         Store::open(&self.data_dir)?.upsert_db_instance(&record)?;
         self.start_record(&mut record)?;
-        if engine == "mysql" {
-            bootstrap_mysql(&server, &record, &secret)?;
+        if record.engine == "mysql" {
+            if let Err(error) = bootstrap_mysql(&server, &record, &secret) {
+                self.stop_record(&mut record)?;
+                return Err(error);
+            }
         }
         self.view(&format!("created {id}"))
     }
 
     pub fn start(&self, id: &str) -> Result<Outcome> {
+        self.reconcile_instances()?;
         let mut record = self.instance(id)?;
         self.start_record(&mut record)?;
         self.view(&format!("started {id}"))
@@ -129,6 +188,13 @@ impl Databases {
     }
 
     pub fn add(&self, instance_id: &str, project_id: &str, name: &str) -> Result<Outcome> {
+        // The Stage 6 CLI smoke uses the seeded probe row during backup and restore.
+        self.provision(instance_id, project_id, name)?;
+        self.probe_binding(project_id, name)?;
+        self.view(&format!("added {name}"))
+    }
+
+    pub fn provision(&self, instance_id: &str, project_id: &str, name: &str) -> Result<Outcome> {
         require_ident(name, "database")?;
         let instance = self.instance(instance_id)?;
         if instance.state != "running" {
@@ -137,24 +203,29 @@ impl Databases {
                 instance.state
             )));
         }
-        let _ = Store::open(&self.data_dir)?
+        let store = Store::open(&self.data_dir)?;
+        store
             .get_project(project_id)?
             .ok_or_else(|| Error::ProjectNotFound {
                 id: project_id.to_string(),
             })?;
+        if store.list_db_bindings()?.iter().any(|row| {
+            (row.project_id == project_id && row.connection_id == name)
+                || (row.instance_id == instance_id && row.database_name == name)
+        }) {
+            return Err(Error::InvalidMessage(format!(
+                "database connection {name} is already recorded"
+            )));
+        }
         let password = random_secret()?;
-        let secret_path = write_secret(
-            &self.data_dir.join("secrets"),
-            &format!("{instance_id}-{name}"),
-            &password,
-        )?;
-        let server = self.server_binary(&instance.engine)?;
+        let server = self.instance_binary(&instance)?;
         let admin = read_secret(Path::new(&instance.secret_path))?;
         if instance.engine == "mysql" {
             let sql = format!(
-                "CREATE DATABASE IF NOT EXISTS {name}; CREATE USER IF NOT EXISTS '{name}'@'127.0.0.1' IDENTIFIED BY '{password}'; GRANT ALL ON {name}.* TO '{name}'@'127.0.0.1';"
+                "CREATE DATABASE {name}; CREATE USER '{name}'@'127.0.0.1' IDENTIFIED BY '{password}'; GRANT ALL ON {name}.* TO '{name}'@'127.0.0.1';"
             );
-            mysql_sql(&server, &instance, "root", &admin, "mysql", &sql)?;
+            mysql_sql(&server, &instance, "root", &admin, "mysql", &sql)
+                .map_err(|err| Error::OperationFailed(redact(&err.to_string(), &password)))?;
         } else {
             postgres_sql(
                 &server,
@@ -163,7 +234,8 @@ impl Databases {
                 &admin,
                 "postgres",
                 &format!("CREATE ROLE {name} LOGIN PASSWORD '{password}'"),
-            )?;
+            )
+            .map_err(|err| Error::OperationFailed(redact(&err.to_string(), &password)))?;
             postgres_sql(
                 &server,
                 &instance,
@@ -173,7 +245,12 @@ impl Databases {
                 &format!("CREATE DATABASE {name} OWNER {name}"),
             )?;
         }
-        Store::open(&self.data_dir)?.upsert_db_binding(&stackyard_core::DbBindingRecord {
+        let secret_path = write_secret(
+            &self.data_dir.join("secrets"),
+            &format!("{instance_id}-{name}-{}", random_secret()?),
+            &password,
+        )?;
+        let binding = stackyard_core::DbBindingRecord {
             project_id: project_id.to_string(),
             connection_id: name.to_string(),
             instance_id: instance.id,
@@ -184,19 +261,79 @@ impl Databases {
             user_name: name.to_string(),
             secret_path: secret_path.display().to_string(),
             external: false,
-        })?;
-        self.probe_binding(project_id, name)?;
-        self.view(&format!("added {name}"))
+        };
+        // Keep the new connection record even when the client cannot verify it,
+        // so a retry can check the same account without resetting its password.
+        store.upsert_db_binding(&binding)?;
+        self.check(project_id, Some(name))?;
+        self.view(&format!("Created database and user {name}."))
     }
 
     pub fn probe(&self, project_id: &str, name: &str) -> Result<String> {
         self.probe_binding(project_id, name)
     }
 
+    pub fn check(&self, project_id: &str, connection_id: Option<&str>) -> Result<Outcome> {
+        let Some(id) = connection_id else {
+            let selection = self.sqlite(project_id)?;
+            let path = self.project_sqlite_path(project_id, &selection.path)?;
+            check_sqlite(&path)?;
+            return self.view("SQLite file is readable.");
+        };
+        let store = Store::open(&self.data_dir)?;
+        let binding = store
+            .list_db_bindings()?
+            .into_iter()
+            .find(|binding| binding.project_id == project_id && binding.connection_id == id)
+            .ok_or_else(|| {
+                Error::InvalidMessage(format!("database connection {id} is not on {project_id}"))
+            })?;
+        let names = if binding.engine == "mysql" {
+            ["mysql", "mysql.exe"]
+        } else {
+            ["psql", "psql.exe"]
+        };
+        let client = if binding.external {
+            store
+                .list_packages()?
+                .iter()
+                .filter(|package| {
+                    package.name == binding.engine
+                        && package.target == stackyard_core::current_target()
+                })
+                .find_map(|package| tool_near(Path::new(&package.launch), &names).ok())
+                .or_else(|| {
+                    std::env::var_os("PATH").and_then(|path| {
+                        std::env::split_paths(&path)
+                            .filter(|path| path.is_absolute())
+                            .flat_map(|dir| names.map(|name| dir.join(name)))
+                            .find(|path| path.is_file())
+                    })
+                })
+                .ok_or_else(|| {
+                    Error::InvalidMessage(format!(
+                        "Install or record a local {} client to check this connection.",
+                        names[0]
+                    ))
+                })?
+        } else {
+            let instance = self.instance(&binding.instance_id)?;
+            if instance.state != "running" {
+                return Err(Error::InvalidMessage(format!(
+                    "Start {} before checking this connection.",
+                    instance.id
+                )));
+            }
+            tool_near(&self.instance_binary(&instance)?, &names)?
+        };
+        crate::database_probe::check(&self.data_dir, &binding, &client)?;
+        self.view("Connection and query succeeded.")
+    }
+
     pub fn backup(&self, instance_id: &str, database: &str, destination: &Path) -> Result<Outcome> {
         require_ident(database, "database")?;
         let instance = self.instance(instance_id)?;
-        let server = self.server_binary(&instance.engine)?;
+        let server = self.instance_binary(&instance)?;
         let admin = read_secret(Path::new(&instance.secret_path))?;
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent)
@@ -250,7 +387,7 @@ impl Databases {
             ));
         }
         let instance = self.instance(instance_id)?;
-        let server = self.server_binary(&instance.engine)?;
+        let server = self.instance_binary(&instance)?;
         let admin = read_secret(Path::new(&instance.secret_path))?;
         if instance.engine == "mysql" {
             mysql_sql(
@@ -357,21 +494,37 @@ impl Databases {
                 "an external database host must be loopback in this build".to_string(),
             ));
         }
+        if port == 0 {
+            return Err(Error::InvalidMessage(
+                "an external database requires a port".into(),
+            ));
+        }
         require_ident(database, "database")?;
         require_ident(user, "user")?;
-        let _ = Store::open(&self.data_dir)?
+        let store = Store::open(&self.data_dir)?;
+        store
             .get_project(project_id)?
             .ok_or_else(|| Error::ProjectNotFound {
                 id: project_id.to_string(),
             })?;
+        let connection_id = format!("external-{database}");
+        if store
+            .list_db_bindings()?
+            .iter()
+            .any(|row| row.project_id == project_id && row.connection_id == connection_id)
+        {
+            return Err(Error::InvalidMessage(format!(
+                "database connection {connection_id} is already recorded"
+            )));
+        }
         let secret_path = write_secret(
             &self.data_dir.join("secrets"),
-            &format!("external-{project_id}-{database}"),
+            &format!("{connection_id}-{}", random_secret()?),
             password,
         )?;
-        Store::open(&self.data_dir)?.upsert_db_binding(&stackyard_core::DbBindingRecord {
+        store.upsert_db_binding(&stackyard_core::DbBindingRecord {
             project_id: project_id.to_string(),
-            connection_id: format!("external-{database}"),
+            connection_id,
             instance_id: String::new(),
             engine: engine.to_string(),
             host: host.to_string(),
@@ -392,14 +545,39 @@ impl Databases {
     }
 
     pub fn sqlite_use(&self, project_id: &str, path: &str) -> Result<Outcome> {
+        let file = self.project_sqlite_path(project_id, path)?;
+        sqlite_init(&file)?;
+        sqlite_write(&file, 1, "kept")?;
+        self.record_sqlite(project_id, &file)
+    }
+
+    pub fn sqlite_select(&self, project_id: &str, path: &str) -> Result<Outcome> {
+        let file = self.project_sqlite_path(project_id, path)?;
+        if !file.exists() {
+            if let Some(parent) = file.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|err| Error::io("create SQLite directory", err))?;
+            }
+            fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&file)
+                .map_err(|err| Error::io("create SQLite file", err))?;
+        }
+        check_sqlite(&file)?;
+        self.record_sqlite(project_id, &file)
+    }
+
+    fn project_sqlite_path(&self, project_id: &str, path: &str) -> Result<PathBuf> {
         let project = Store::open(&self.data_dir)?
             .get_project(project_id)?
             .ok_or_else(|| Error::ProjectNotFound {
                 id: project_id.to_string(),
             })?;
-        let file = contained_sqlite(Path::new(&project.root), Path::new(path))?;
-        sqlite_init(&file)?;
-        sqlite_write(&file, 1, "kept")?;
+        contained_sqlite(Path::new(&project.root), Path::new(path))
+    }
+
+    fn record_sqlite(&self, project_id: &str, file: &Path) -> Result<Outcome> {
         Store::open(&self.data_dir)?.upsert_sqlite(&stackyard_core::SqliteRecord {
             project_id: project_id.to_string(),
             path: file.display().to_string(),
@@ -445,7 +623,7 @@ impl Databases {
         }
         let instance = self.instance(&binding.instance_id)?;
         let password = read_secret(Path::new(&binding.secret_path))?;
-        let server = self.server_binary(&instance.engine)?;
+        let server = self.instance_binary(&instance)?;
         let sql = if instance.engine == "postgres" {
             "CREATE TABLE IF NOT EXISTS stackyard_probe (id INT PRIMARY KEY, note TEXT); INSERT INTO stackyard_probe (id, note) VALUES (1, 'kept') ON CONFLICT (id) DO UPDATE SET note = 'kept'; SELECT note FROM stackyard_probe WHERE id = 1;"
         } else {
@@ -499,7 +677,8 @@ impl Databases {
                 }
             }
         }
-        let server = plain_path(&self.server_binary(&record.engine)?);
+        let package_id = self.instance_package(record)?;
+        let server = self.package_binary(&package_id, &record.engine)?;
         let data = plain_path(&PathBuf::from(&record.data_dir));
         let log = self
             .data_dir
@@ -535,11 +714,20 @@ impl Databases {
             args = vec!["-D".to_string(), data.display().to_string()];
         }
         let cwd = program.parent().unwrap_or(Path::new(".")).to_path_buf();
-        let mut process = group::spawn_grouped(&program, &args, &cwd, &[], &log)?;
         let port = u16::try_from(record.port).unwrap_or(0);
+        stackyard_core::require_free(port)?;
+        let mut process = group::spawn_grouped(&program, &args, &cwd, &[], &log)?;
         let started = Instant::now();
         let mut open = false;
         while started.elapsed() < Duration::from_secs(30) {
+            if process
+                .child
+                .try_wait()
+                .map_err(|err| Error::io("check database startup", err))?
+                .is_some()
+            {
+                break;
+            }
             if TcpStream::connect(("127.0.0.1", port)).is_ok() {
                 open = true;
                 break;
@@ -565,6 +753,7 @@ impl Databases {
         record.state = "running".to_string();
         record.pid = Some(i64::from(process.pid));
         record.identity = Some(process.identity.clone());
+        record.package_id = Some(package_id);
         Store::open(&self.data_dir)?.upsert_db_instance(record)?;
         self.running
             .lock()
@@ -608,7 +797,7 @@ impl Databases {
             })
     }
 
-    fn server_binary(&self, engine: &str) -> Result<PathBuf> {
+    fn default_package(&self, engine: &str) -> Result<String> {
         let store = Store::open(&self.data_dir)?;
         let Some(id) = store.get_selection(stackyard_core::DEFAULT_PROJECT, engine)? else {
             let detail = if engine == "mysql" {
@@ -620,9 +809,30 @@ impl Databases {
                 "no {engine} server is selected. {detail}"
             )));
         };
-        let package = store
-            .get_package(&id)?
-            .ok_or_else(|| Error::PackageNotFound { id })?;
+        Ok(id)
+    }
+
+    fn instance_package(&self, record: &stackyard_core::DbInstanceRecord) -> Result<String> {
+        match &record.package_id {
+            Some(id) => Ok(id.clone()),
+            None => self.default_package(&record.engine),
+        }
+    }
+
+    fn instance_binary(&self, record: &stackyard_core::DbInstanceRecord) -> Result<PathBuf> {
+        self.package_binary(&self.instance_package(record)?, &record.engine)
+    }
+
+    fn package_binary(&self, id: &str, engine: &str) -> Result<PathBuf> {
+        let package = Store::open(&self.data_dir)?
+            .get_package(id)?
+            .ok_or_else(|| Error::PackageNotFound { id: id.into() })?;
+        require_server(&package.name, &package.kind)?;
+        if package.name != engine || package.target != stackyard_core::current_target() {
+            return Err(Error::InvalidMessage(format!(
+                "{id} is not a native {engine} server package"
+            )));
+        }
         let path = PathBuf::from(package.launch);
         if !path.is_file() {
             return Err(Error::ProbeFailed {
@@ -658,6 +868,50 @@ impl Databases {
             },
         })
     }
+
+    fn reconcile_instances(&self) -> Result<()> {
+        let store = Store::open(&self.data_dir)?;
+        let mut running = self.running.lock().expect("databases");
+        for mut record in store
+            .list_db_instances()?
+            .into_iter()
+            .filter(|row| row.state == "running")
+        {
+            if let Some(index) = running.iter().position(|(id, _)| id == &record.id) {
+                if running[index]
+                    .1
+                    .child
+                    .try_wait()
+                    .map_err(|err| Error::io("check database process", err))?
+                    .is_none()
+                {
+                    continue;
+                }
+                running.swap_remove(index);
+            } else if let (Some(pid), Some(identity)) = (
+                record.pid.and_then(|pid| u32::try_from(pid).ok()),
+                record.identity.as_deref(),
+            ) {
+                if group::process_identity(pid).as_deref() == Some(identity) {
+                    continue;
+                }
+            }
+            record.state = "stopped".into();
+            record.pid = None;
+            record.identity = None;
+            store.upsert_db_instance(&record)?;
+        }
+        Ok(())
+    }
+}
+
+fn require_server(engine: &str, kind: &str) -> Result<()> {
+    if kind != "server" || !matches!(engine, "mysql" | "postgres") {
+        return Err(Error::InvalidMessage(
+            "Choose a MySQL or PostgreSQL server package".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn init_mysql(server: &Path, data: &Path) -> Result<()> {
@@ -726,15 +980,13 @@ fn init_postgres(server: &Path, data: &Path, secret: &Path, port: u16) -> Result
         .output()
         .map_err(|source| Error::io("initdb", source))?;
     command_ok("initdb", &output, "")?;
-    let socket = data.parent().unwrap_or(data.as_path());
     let mut conf = fs::OpenOptions::new()
         .append(true)
         .open(data.join("postgresql.conf"))
         .map_err(|source| Error::io("open postgresql.conf", source))?;
     writeln!(
         conf,
-        "\nlisten_addresses = '127.0.0.1'\nport = {port}\nunix_socket_directories = '{}'\n",
-        plain_path(socket).display()
+        "\nlisten_addresses = '127.0.0.1'\nport = {port}\nunix_socket_directories = ''\n",
     )
     .map_err(|source| Error::io("write postgresql.conf", source))?;
     Ok(())

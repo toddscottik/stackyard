@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { api, type Front, type Installed, type Project } from "../api";
+import { api, type Databases, type Front, type Installed, type Project } from "../api";
 import { recalled, remember } from "../preferences";
 import { useAction } from "../useAction";
 import { useResource } from "../useResource";
@@ -7,6 +7,7 @@ import type { ActivityController } from "./Activity";
 import { Logs } from "./Logs";
 import { PhpStack } from "./PhpStack";
 import { ProjectConfiguration, ProjectImport } from "./ProjectConfiguration";
+import { ProjectDatabases } from "./ProjectDatabases";
 import "./project-configuration.css";
 
 function projectState(project: Project) {
@@ -46,6 +47,11 @@ type WorkspaceProps = {
   refreshProjects: () => void;
   activity: ActivityController;
   onActivity: () => void;
+  databases: Databases | null;
+  databaseError: string;
+  onDatabases: (view: Databases) => void;
+  onDatabaseRefresh: () => void;
+  onManageDatabaseInstances: () => void;
 };
 
 type ProjectsProps = Omit<WorkspaceProps, "project"> & {
@@ -148,11 +154,12 @@ ready_path = "/"
 service = "web"
 host = "site.localhost"`;
 
-const tabs = ["Overview", "Dependencies", "Stack", "Logs", "Site", "Configuration"] as const;
+const tabs = ["Overview", "Dependencies", "Stack", "Databases", "Logs", "Site", "Configuration"] as const;
 type Tab = typeof tabs[number];
 
 function Workspace({ project, packages, front, enabled, visible, onFront, onProject, refreshProjects,
-  activity, onActivity, lifecycle, onLifecycle, onForget }: WorkspaceProps & {
+  activity, onActivity, lifecycle, onLifecycle, onForget, databases, databaseError, onDatabases, onDatabaseRefresh,
+  onManageDatabaseInstances }: WorkspaceProps & {
   onForget: (id: string) => void;
   lifecycle?: { pending: boolean; error: string };
   onLifecycle: (invoke: (id: string) => Promise<Project>) => Promise<boolean>;
@@ -206,6 +213,13 @@ function Workspace({ project, packages, front, enabled, visible, onFront, onProj
             enabled={enabled && visible} onProject={onProject} activity={activity} onActivity={onActivity} /> : null}
           {tab === item && item === "Stack" ? <PhpStack project={project} enabled={enabled && visible}
             activity={activity} onActivity={onActivity} refreshProjects={refreshProjects} /> : null}
+          {tab === item && item === "Databases" ? <>
+            {enabled && databaseError && <p className="action-error" role="alert">{databaseError}{" "}
+              <button type="button" className="btn" onClick={onDatabaseRefresh}>Retry</button>
+            </p>}
+            <ProjectDatabases projectId={project.id} services={project.services} databases={databases} enabled={enabled && visible}
+              onDatabases={onDatabases} onManageInstances={onManageDatabaseInstances} onRefresh={onDatabaseRefresh} />
+          </> : null}
           {tab === item && item === "Logs" ? <Logs projectId={project.id} services={project.services} enabled={enabled && visible} /> : null}
           {tab === item && item === "Site" ? <Site projectId={project.id} front={front} enabled={enabled} onFront={onFront} /> : null}
           {tab === item && item === "Configuration" ? <ProjectConfiguration project={project} enabled={enabled}

@@ -8,12 +8,32 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{backup::Backup, Connection};
+use rusqlite::{backup::Backup, Connection, OpenFlags};
 
 use crate::error::{Error, Result};
 
 pub const DEFAULT_MYSQL_PORT: u16 = 13306;
 pub const DEFAULT_POSTGRES_PORT: u16 = 15432;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DbCreatePlan {
+    pub package_id: String,
+    pub engine: String,
+    pub version: String,
+    pub target: String,
+    pub port: u16,
+    pub data_dir: String,
+    pub requires_download: bool,
+}
+
+pub fn check_sqlite(path: &Path) -> Result<()> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|err| Error::InvalidMessage(format!("open SQLite file: {err}")))?;
+    conn.pragma_query_value(None, "schema_version", |row| row.get::<_, i64>(0))
+        .map_err(|err| Error::InvalidMessage(format!("read SQLite schema: {err}")))?;
+    Ok(())
+}
 
 pub fn require_ident(value: &str, what: &str) -> Result<()> {
     let ok = !value.is_empty()
@@ -174,15 +194,25 @@ pub fn contained_sqlite(project_root: &Path, requested: &Path) -> Result<PathBuf
     };
     let root = project_root
         .canonicalize()
-        .unwrap_or_else(|_| project_root.to_path_buf());
-    if let Ok(canonical) = joined.canonicalize() {
-        if !canonical.starts_with(&root) {
-            return Err(Error::InvalidMessage(
-                "sqlite path must stay inside the project".to_string(),
-            ));
+        .map_err(|err| Error::io("resolve SQLite project root", err))?;
+    for ancestor in joined.ancestors() {
+        match ancestor.symlink_metadata() {
+            Ok(_) => {
+                let canonical = ancestor
+                    .canonicalize()
+                    .map_err(|err| Error::io("resolve SQLite path", err))?;
+                if canonical.starts_with(&root) && joined != project_root && joined != root {
+                    return Ok(joined);
+                }
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(Error::io("inspect SQLite path", err)),
         }
     }
-    Ok(joined)
+    Err(Error::InvalidMessage(
+        "SQLite file must stay inside the project".to_string(),
+    ))
 }
 
 #[cfg(test)]

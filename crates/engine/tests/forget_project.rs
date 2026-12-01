@@ -195,6 +195,7 @@ async fn forget_refuses_active_work_and_detaches_only_the_stopped_project() {
         state: "stopped".into(),
         pid: None,
         identity: None,
+        package_id: None,
     };
     store.upsert_db_instance(&instance).unwrap();
     store

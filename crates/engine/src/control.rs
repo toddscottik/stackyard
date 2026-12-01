@@ -7,8 +7,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use stackyard_core::{
-    log_tail, manifest_fingerprint, project_view, read_log, service_launch, service_log_path,
-    DepAction, DepRequest, Error, Outcome, Result, Toolchain,
+    manifest_fingerprint, project_view, read_log, service_launch, service_log_path, DepAction,
+    DepRequest, Error, Outcome, Result, Toolchain,
 };
 
 use crate::group;
@@ -164,6 +164,7 @@ fn run_launch(
             id: "exec".to_string(),
         });
     }
+    let log_offset = std::fs::metadata(log_path).map_or(0, |meta| meta.len());
     let mut group = group::spawn_grouped_scoped(
         &launch.program,
         &launch.args,
@@ -172,6 +173,13 @@ fn run_launch(
         &launch.env_remove,
         log_path,
     )?;
+    let output = || {
+        if launch.has_database_credentials {
+            "Output is available in the service exec log.".into()
+        } else {
+            stackyard_core::log_tail_since(log_path, log_offset, 4_000)
+        }
+    };
     let started = Instant::now();
     loop {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
@@ -187,7 +195,7 @@ fn run_launch(
             .map_err(|source| Error::io("wait for command", source))?
         {
             group.finish_io();
-            let output = log_tail(log_path, 4_000);
+            let output = output();
             if status.success() {
                 return Ok(output);
             }
@@ -197,7 +205,7 @@ fn run_launch(
             group.force_stop();
             let _ = group.wait_timeout(Duration::from_secs(2));
             group.finish_io();
-            let output = log_tail(log_path, 4_000);
+            let output = output();
             return Err(Error::OperationFailed(format!(
                 "command exceeded {}s\n{output}",
                 limit.as_secs()

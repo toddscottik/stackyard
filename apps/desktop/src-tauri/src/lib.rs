@@ -1,3 +1,4 @@
+mod clipboard;
 mod commands;
 mod folder;
 mod open;
@@ -14,6 +15,7 @@ pub fn run() {
             commands::probe_engine,
             folder::pick_project_parent,
             folder::pick_component_file,
+            folder::pick_sqlite_file,
             commands::list_recipes,
             commands::inspect_config,
             commands::preview_config,
@@ -63,9 +65,17 @@ pub fn run() {
             commands::restart_front,
             commands::open_site,
             commands::databases_status,
+            commands::database_plan_create,
             commands::database_create,
             commands::database_start,
             commands::database_stop,
+            commands::database_add,
+            commands::database_check,
+            commands::database_credentials,
+            commands::database_copy,
+            commands::database_mappings,
+            commands::database_add_mapping,
+            commands::database_remove_mapping,
             commands::database_attach,
             commands::database_detach,
             commands::sqlite_use,

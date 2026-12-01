@@ -130,7 +130,10 @@ pub fn export_diagnostics(data_dir: &Path) -> Result<String> {
 
 fn secret_bodies(data_dir: &Path) -> Result<Vec<String>> {
     let mut secrets = Vec::new();
-    for dir in [data_dir.join("secrets"), data_dir.join("certs")] {
+    for (dir, encode) in [
+        (data_dir.join("secrets"), true),
+        (data_dir.join("certs"), false),
+    ] {
         if !dir.is_dir() {
             continue;
         }
@@ -143,12 +146,16 @@ fn secret_bodies(data_dir: &Path) -> Result<Vec<String>> {
             }
             if let Ok(text) = fs::read_to_string(entry.path()) {
                 let trimmed = text.trim();
+                if encode && !text.is_empty() {
+                    secrets.push(crate::database_env::encode_url_component(&text));
+                }
                 if !trimmed.is_empty() {
                     secrets.push(trimmed.to_string());
                 }
             }
         }
     }
+    secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
     Ok(secrets)
 }
 

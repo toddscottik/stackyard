@@ -50,7 +50,9 @@ export function App() {
   const componentUses = useResource(api.packageUses, { enabled: enabled && section === "components", identity: engineId });
   const catalog = useResource(api.catalog, { enabled, identity: engineId });
   const front = useResource(api.front, { enabled, identity: engineId });
-  const databases = useResource(api.databases, { enabled, identity: engineId });
+  const databases = useResource(api.databases, {
+    enabled, identity: engineId, pollMs: section === "databases" || section === "projects" ? 3000 : 0,
+  });
   const activity = useActivity({ enabled, engineId, onInstalled: packages.refresh });
 
   const chooseProject = useCallback((id: string) => {
@@ -74,6 +76,7 @@ export function App() {
   function refreshPackagesAndDatabases() {
     packages.refresh();
     databases.refresh();
+    componentUses.refresh();
   }
 
   const selected = known?.find((project) => project.id === selectedId) ?? null;
@@ -117,6 +120,11 @@ export function App() {
           refreshProjects={projects.refresh}
           activity={activity}
           onActivity={() => setSection("activity")}
+          databases={databases.error ? null : databases.value ?? null}
+          databaseError={databases.error}
+          onDatabases={(value) => databases.update(() => value)}
+          onDatabaseRefresh={databases.refresh}
+          onManageDatabaseInstances={() => setSection("databases")}
         />
       </div>
       <div hidden={section !== "create"}>
@@ -142,9 +150,9 @@ export function App() {
       <div hidden={section !== "databases"}>
         {enabled ? <ResourceNotice name="databases" resource={databases} /> : null}
         {enabled ? <ResourceNotice name="installed components" resource={packages} /> : null}
-        <DatabasesScreen databases={databases.value ?? null} packages={packages.value ?? []} catalog={catalog.value ?? []}
+        <DatabasesScreen databases={databases.error ? null : databases.value ?? null} packages={packages.value ?? []} catalog={catalog.value ?? []}
           projects={known ?? []} desktop={enabled} onDatabases={(value) => databases.update(() => value)}
-          onInstall={activity.startInstall} installing={activity.installing} onRefresh={refreshPackagesAndDatabases} />
+          onInstall={activity.startInstall} onActivity={() => setSection("activity")} onRefresh={refreshPackagesAndDatabases} />
       </div>
       {section === "activity" ? <Activity controller={activity} /> : null}
       <div hidden={section !== "settings"}>

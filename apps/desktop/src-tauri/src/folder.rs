@@ -2,27 +2,39 @@ use tauri::WebviewWindow;
 
 #[tauri::command]
 pub async fn pick_project_parent(window: WebviewWindow) -> Result<Option<String>, String> {
-    pick_path(window, true).await
+    pick_path(window, Selection::ProjectParent).await
 }
 
 #[tauri::command]
 pub async fn pick_component_file(window: WebviewWindow) -> Result<Option<String>, String> {
-    pick_path(window, false).await
+    pick_path(window, Selection::Component).await
 }
 
-async fn pick_path(window: WebviewWindow, directory: bool) -> Result<Option<String>, String> {
+#[tauri::command]
+pub async fn pick_sqlite_file(window: WebviewWindow) -> Result<Option<String>, String> {
+    pick_path(window, Selection::Sqlite).await
+}
+
+#[derive(Clone, Copy)]
+enum Selection {
+    ProjectParent,
+    Component,
+    Sqlite,
+}
+
+async fn pick_path(window: WebviewWindow, selection: Selection) -> Result<Option<String>, String> {
     let (send, receive) = tokio::sync::oneshot::channel();
     let parent = window.clone();
     window
         .run_on_main_thread(move || {
-            let _ = send.send(pick(&parent, directory));
+            let _ = send.send(pick(&parent, selection));
         })
         .map_err(|error| error.to_string())?;
     receive.await.map_err(|error| error.to_string())?
 }
 
 #[cfg(windows)]
-fn pick(window: &WebviewWindow, directory: bool) -> Result<Option<String>, String> {
+fn pick(window: &WebviewWindow, selection: Selection) -> Result<Option<String>, String> {
     use windows::core::{w, HRESULT};
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
@@ -49,7 +61,7 @@ fn pick(window: &WebviewWindow, directory: bool) -> Result<Option<String>, Strin
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
             dialog.SetOptions(
                 dialog.GetOptions()?
-                    | if directory {
+                    | if matches!(selection, Selection::ProjectParent) {
                         FOS_PICKFOLDERS
                     } else {
                         FOS_FILEMUSTEXIST
@@ -58,10 +70,10 @@ fn pick(window: &WebviewWindow, directory: bool) -> Result<Option<String>, Strin
                     | FOS_PATHMUSTEXIST
                     | FOS_NOCHANGEDIR,
             )?;
-            dialog.SetTitle(if directory {
-                w!("Choose a parent folder for the project")
-            } else {
-                w!("Choose an executable or composer.phar")
+            dialog.SetTitle(match selection {
+                Selection::ProjectParent => w!("Choose a parent folder for the project"),
+                Selection::Component => w!("Choose an executable or composer.phar"),
+                Selection::Sqlite => w!("Choose an existing SQLite file"),
             })?;
             match dialog.Show(Some(owner)) {
                 Err(error) if error.code() == HRESULT::from_win32(1223) => return Ok(None),
@@ -77,11 +89,12 @@ fn pick(window: &WebviewWindow, directory: bool) -> Result<Option<String>, Strin
 }
 
 #[cfg(target_os = "macos")]
-fn pick(_window: &WebviewWindow, directory: bool) -> Result<Option<String>, String> {
+fn pick(_window: &WebviewWindow, selection: Selection) -> Result<Option<String>, String> {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
 
     let main = MainThreadMarker::new().ok_or("Folder picker requires the main thread")?;
+    let directory = matches!(selection, Selection::ProjectParent);
     // AppKit owns the panel and returns a retained file URL for the selection.
     let panel = NSOpenPanel::openPanel(main);
     panel.setCanChooseFiles(!directory);
@@ -98,6 +111,6 @@ fn pick(_window: &WebviewWindow, directory: bool) -> Result<Option<String>, Stri
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn pick(_window: &WebviewWindow, _directory: bool) -> Result<Option<String>, String> {
+fn pick(_window: &WebviewWindow, _selection: Selection) -> Result<Option<String>, String> {
     Err("The native path picker is unavailable on this target. Enter an absolute path.".into())
 }

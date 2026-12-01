@@ -39,6 +39,7 @@ type Props = {
 function useLabels(uses: PackageUse[], projects: Project[]) {
   return uses.map(({ projectId, scopeId, role }) => {
     if (role === "cache instance") return `Cache instance ${projectId}`;
+    if (role === "database instance") return `Database instance ${projectId}`;
     const owner = projectId === "default"
       ? "Global default"
       : projects.find((project) => project.id === projectId)?.name ?? projectId;
@@ -243,7 +244,7 @@ export function Components({ catalog, packages, desktop, visible, engineId, proj
                       : !item.removable
                         ? "This package is protected by the engine."
                         : "";
-                  const currentDefault = refs?.some((ref) => ref.projectId === "default" && ref.scopeId === null && ref.role !== "cache instance");
+                  const currentDefault = refs?.some((ref) => ref.projectId === "default" && ref.scopeId === null && ref.role === item.name);
                   const defaultAction = states[`default:${item.id}`];
                   const status = states[`remove:${item.id}`];
                   const confirming = confirmRemoval === item.id;
@@ -384,7 +385,7 @@ export function Components({ catalog, packages, desktop, visible, engineId, proj
         </section>
         <section className="pane" aria-labelledby="component-external">
           <h2 id="component-external">External connections</h2>
-          <p className="hint">Manage external database connections on Databases. Detaching there leaves the server running.</p>
+          <p className="hint">Manage external database connections in the project’s Databases tab. Detaching there leaves the server running.</p>
         </section>
       </div>
     </div>
