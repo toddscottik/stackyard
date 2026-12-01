@@ -52,13 +52,9 @@ export function Settings({
           type="button" role="tab" aria-selected={tab === item} aria-controls={`settings-panel-${item}`}
           tabIndex={tab === item ? 0 : -1} onClick={() => onTab(item)}
           onKeyDown={(event) => {
-            const keys: Record<string, number> = {
-              ArrowLeft: (index - 1 + tabs.length) % tabs.length,
-              ArrowRight: (index + 1) % tabs.length,
-              Home: 0,
-              End: tabs.length - 1,
-            };
-            const target = keys[event.key];
+            const target = event.key === "ArrowLeft" ? (index - 1 + tabs.length) % tabs.length
+              : event.key === "ArrowRight" ? (index + 1) % tabs.length
+              : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : undefined;
             if (target === undefined) return;
             event.preventDefault();
             onTab(tabs[target]);
@@ -66,16 +62,16 @@ export function Settings({
           }}>{item}</button>
       ))}
     </div>
-    <div id="settings-panel-General" role="tabpanel" aria-labelledby="settings-tab-General" hidden={tab !== "General"}>
+    <div id="settings-panel-General" role="tabpanel" tabIndex={0} aria-labelledby="settings-tab-General" hidden={tab !== "General"}>
       <GeneralSettings desktop={desktop} engineId={engineId} />
     </div>
-    <div id="settings-panel-Web" role="tabpanel" aria-labelledby="settings-tab-Web" hidden={tab !== "Web"}>
+    <div id="settings-panel-Web" role="tabpanel" tabIndex={0} aria-labelledby="settings-tab-Web" hidden={tab !== "Web"}>
       <WebSettings key={engineId} enabled={desktop} front={front} frontError={frontError} onFront={onFront} refreshFront={refreshFront} />
     </div>
-    <div id="settings-panel-Data" role="tabpanel" aria-labelledby="settings-tab-Data" hidden={tab !== "Data"}>
+    <div id="settings-panel-Data" role="tabpanel" tabIndex={0} aria-labelledby="settings-tab-Data" hidden={tab !== "Data"}>
       {tab === "Data" && <SettingsData key={engineId} enabled={desktop} engineId={engineId} onPackagesChanged={onPackagesChanged} />}
     </div>
-    <div id="settings-panel-About" role="tabpanel" aria-labelledby="settings-tab-About" hidden={tab !== "About"}>
+    <div id="settings-panel-About" role="tabpanel" tabIndex={0} aria-labelledby="settings-tab-About" hidden={tab !== "About"}>
       {tab === "About" && <SettingsAbout native={native} status={status} />}
     </div>
   </>;
@@ -174,7 +170,7 @@ function GeneralSettings({
           <button type="submit" className="btn primary" disabled={!editable}>
             Save
           </button>
-          {saved ? <span className="hint">Saved</span> : null}
+          {saved ? <span className="hint" role="status">Saved</span> : null}
           {states.save?.error ? <span className="action-error" role="alert">Could not save all settings. {states.save.error} Use Save to retry.</span> : null}
         </div>
       </form>

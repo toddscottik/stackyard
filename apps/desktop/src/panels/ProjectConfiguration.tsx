@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, errorText, type ConfigDiagnostic, type ConfigDraft, type ConfigForm, type ConfigInspection, type ConfigReview, type Project } from "../api";
+import { api, errorText, withNativeFocus, type ConfigDiagnostic, type ConfigDraft, type ConfigForm, type ConfigInspection, type ConfigReview, type Project } from "../api";
 import { ConfirmAction } from "../ConfirmAction";
 
 type Props = { project: Project; enabled: boolean; published: boolean; operationActive: boolean;
@@ -8,6 +8,7 @@ type Props = { project: Project; enabled: boolean; published: boolean; operation
 
 export function ProjectImport({ enabled, onImport }: { enabled: boolean; onImport: (project: Project) => void }) {
   const [root, setRoot] = useState("");
+  const browseButton = useRef<HTMLButtonElement>(null);
   const [inspection, setInspection] = useState<ConfigInspection | null>(null);
   const [form, setForm] = useState<ConfigForm | null>(null);
   const [review, setReview] = useState<ConfigReview | null>(null);
@@ -23,11 +24,18 @@ export function ProjectImport({ enabled, onImport }: { enabled: boolean; onImpor
     catch (err) { if (current === sequence.current) { setFailed("inspect"); setError(errorText(err)); } }
     finally { if (current === sequence.current) setBusy(""); }
   }
-  async function browse() {
-    setBusy("browse"); setError(""); setFailed(null);
-    try { const path = await api.pickProjectParent(); if (path) { setRoot(path); setInspection(null); setForm(null); invalidate(); await inspect(path); } }
-    catch (err) { setFailed("browse"); setError(errorText(err)); }
-    finally { setBusy(""); }
+  function browse() {
+    return withNativeFocus(async () => {
+      setBusy("browse"); setError(""); setFailed(null);
+      try {
+        const path = await api.pickProjectFolder();
+        if (path) {
+          setRoot(path); setInspection(null); setForm(null); invalidate();
+          await inspect(path);
+        }
+      } catch (err) { setFailed("browse"); setError(errorText(err)); }
+      finally { setBusy(""); }
+    });
   }
   function draft(): ConfigDraft | null { return inspection ? { root: inspection.root, revision: inspection.revision, form } : null; }
   async function preview() {
@@ -55,7 +63,7 @@ export function ProjectImport({ enabled, onImport }: { enabled: boolean; onImpor
       <input id="import-root" className="input" value={root} disabled={busy !== ""} onChange={e => {
         setRoot(e.target.value); setInspection(null); setForm(null); setFailed(null); setError(""); invalidate();
       }} placeholder="Path to project folder" />
-      <button className="btn" type="button" disabled={!enabled || busy !== ""} onClick={() => void browse()}>Browse…</button>
+      <button className="btn" type="button" ref={browseButton} aria-label="Browse for project folder" disabled={!enabled || busy !== ""} onClick={() => void browse()}>Browse…</button>
       <button className="btn" type="button" disabled={!enabled || !root.trim() || busy !== ""} onClick={() => void inspect()}>Inspect folder</button>
     </div>
     {inspection && <>
@@ -74,7 +82,7 @@ export function ProjectImport({ enabled, onImport }: { enabled: boolean; onImpor
     {error && <div role="alert" className="notice">
       <span>{failed === "inspect" ? "Could not inspect the project folder." : failed === "browse" ? "Could not open the folder picker."
         : failed === "preview" ? "Could not preview the import." : "Could not save the import. Preview the changes again."} {error}</span>
-      {failed === "browse" && <button className="btn" type="button" disabled={!enabled || busy !== ""} onClick={() => void browse()}>Retry folder picker</button>}
+      {failed === "browse" && <button className="btn" type="button" disabled={!enabled || busy !== ""} onClick={() => { browseButton.current?.focus(); void browse(); }}>Retry folder picker</button>}
     </div>}
   </section>;
 }
@@ -221,7 +229,11 @@ function Evidence({ items }: { items: ConfigInspection["evidence"] }) {
   return <section className="config-evidence" aria-label="Detection evidence"><h4>Detection evidence</h4>{items.length ? <ul>{items.map((item, i) => <li key={`${item.path}-${i}`}><span className="mono">{item.path}</span> · {item.detail} <span className="meta">({item.confidence} confidence)</span></li>)}</ul> : <p className="hint">No detection evidence was found.</p>}</section>;
 }
 function Diagnostics({ items }: { items: ConfigDiagnostic[] }) {
-  return items.length ? <ul className="config-diagnostics">{items.map((item, i) => <li key={`${item.code}-${i}`} className={item.severity === "error" ? "negative" : ""}>{item.message}</li>)}</ul> : null;
+  return items.length ? <ul className="config-diagnostics">{items.map((item, i) => (
+    <li key={`${item.code}-${i}`} className={item.severity === "error" ? "negative" : undefined}>
+      {item.severity === "error" ? <strong>Error. </strong> : null}{item.message}
+    </li>
+  ))}</ul> : null;
 }
 function Review({ review, enabled, saving, onSave, label }: { review: ConfigReview; enabled: boolean; saving: boolean; onSave: () => void; label: string }) {
   return <section className="config-review"><h4>Preview</h4><Diagnostics items={review.preview.diagnostics} />

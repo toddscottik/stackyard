@@ -192,7 +192,7 @@ export function CreateProject({ enabled, packages, catalog, inventoryReady, acti
         <h3 id="create-location-heading">Location and starter</h3>
         <div className="field"><label htmlFor="create-parent">Parent folder</label><div className="create-path-row">
           <input id="create-parent" className="input mono" value={parent} disabled={draftLocked} onChange={(event) => edit(() => setParent(event.target.value))} placeholder="Choose an absolute folder path" />
-          <button type="button" className="btn" disabled={!enabled || draftLocked} onClick={() => void browseParent()}>Browse…</button>
+          <button type="button" className="btn" aria-label="Browse for parent folder" disabled={!enabled || draftLocked} onClick={() => void browseParent()}>Browse…</button>
         </div></div>
         <div className="create-two-fields">
           <div className="field"><label htmlFor="create-name">Project folder name</label><input id="create-name" className="input" value={name} disabled={draftLocked} onChange={(event) => edit(() => setName(event.target.value))} autoComplete="off" aria-invalid={Boolean(name) && !validName} aria-describedby="create-name-help" />

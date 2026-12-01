@@ -308,9 +308,36 @@ export type ConfigReview = {
   preview: { can_apply: boolean; diagnostics: ConfigDiagnostic[] };
 };
 
+// Native dialogs can move focus out of the webview. Restore the initiating control
+// after React reenables it, stopping if the user has focused another control.
+export async function withNativeFocus<T>(action: () => Promise<T>): Promise<T> {
+  const active = typeof document === "undefined" ? null : document.activeElement;
+  try {
+    return await action();
+  } finally {
+    if (active !== null && active instanceof HTMLButtonElement) {
+      const initiator = active;
+      const deadline = performance.now() + 1000;
+      function restore() {
+        const current = document.activeElement;
+        if (!initiator.isConnected || !initiator.getClientRects().length || initiator.closest("[inert]")) return;
+        if (current === initiator || (current && current !== document.body && current !== document.documentElement)) return;
+        if (!initiator.matches(":disabled")) initiator.focus({ preventScroll: true });
+        else if (performance.now() < deadline) requestAnimationFrame(restore);
+      }
+      requestAnimationFrame(restore);
+    }
+  }
+}
+
+function invokeNative<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  return withNativeFocus(() => invoke<T>(command, args));
+}
+
 export const api = {
   recipes: () => invoke<RecipeInfo[]>("list_recipes"),
-  pickProjectParent: () => invoke<string | null>("pick_project_parent"),
+  pickProjectParent: () => invokeNative<string | null>("pick_project_parent"),
+  pickProjectFolder: () => invoke<string | null>("pick_project_folder"),
   planCreate: (request: CreateRequest) => invoke<CreatePlan>("plan_create", { request }),
   applyCreate: (plan: CreatePlan) => invoke<Task>("apply_create", { plan }),
   recordCreateRuntime: (role: string, path: string) => invoke<string>("record_create_runtime", { role, path }),
@@ -332,10 +359,10 @@ export const api = {
   packages: () => invoke<Installed[]>("list_packages"),
   packageUses: () => invoke<PackageUse[]>("list_package_uses"),
   discoverComponents: () => invoke<{ role: string; path: string }[]>("discover_components"),
-  pickComponentFile: () => invoke<string | null>("pick_component_file"),
-  pickSqliteFile: () => invoke<string | null>("pick_sqlite_file"),
-  pickDatabaseBackup: () => invoke<string | null>("pick_database_backup"),
-  saveDatabaseFile: (name: string) => invoke<string | null>("save_database_file", { name }),
+  pickComponentFile: () => invokeNative<string | null>("pick_component_file"),
+  pickSqliteFile: () => invokeNative<string | null>("pick_sqlite_file"),
+  pickDatabaseBackup: () => invokeNative<string | null>("pick_database_backup"),
+  saveDatabaseFile: (name: string) => invokeNative<string | null>("save_database_file", { name }),
   validateComponent: (role: string, path: string) => invoke<string>("validate_component", { role, path }),
   removePackage: (packageId: string) => invoke<void>("remove_package", { packageId }),
   catalog: () => invoke<CatalogItem[]>("list_catalog"),
@@ -368,8 +395,8 @@ export const api = {
   front: () => invoke<Front>("front_status"),
   previewWebChange: (change: WebChange) => invoke<WebReview>("preview_web_change", { change }),
   applyWebChange: (change: WebChange, revision: string) => invoke<Front>("apply_web_change", { change, revision }),
-  pickHostsFile: () => invoke<string | null>("pick_hosts_file"),
-  pickCertificateDirectory: () => invoke<string | null>("pick_certificate_directory"),
+  pickHostsFile: () => invokeNative<string | null>("pick_hosts_file"),
+  pickCertificateDirectory: () => invokeNative<string | null>("pick_certificate_directory"),
   inspectProjectSite: (projectId: string) => invoke<SiteInspection>("inspect_project_site", { projectId }),
   saveProjectSite: (projectId: string, revision: string, site: ConfigSite | null) =>
     invoke<SiteInspection>("save_project_site", { projectId, revision, site }),
@@ -388,7 +415,7 @@ export const api = {
   checkDatabase: (projectId: string, connectionId: string | null) => invoke<Databases>("database_check", { projectId, connectionId }),
   startDatabaseTransfer: (projectId: string, transfer: DatabaseTransfer) => invoke<Task>("start_database_transfer", { projectId, transfer }),
   databaseCredentials: (projectId: string, connectionId: string) => invoke<DbCredentials>("database_credentials", { projectId, connectionId }),
-  copyDatabaseCredential: (projectId: string, connectionId: string, url: boolean) => invoke<void>("database_copy", { projectId, connectionId, url }),
+  copyDatabaseCredential: (projectId: string, connectionId: string, url: boolean) => invokeNative<void>("database_copy", { projectId, connectionId, url }),
   databaseMappings: (projectId: string) => invoke<DbMapping[]>("database_mappings", { projectId }),
   previewDatabaseDotenv: (projectId: string, serviceId: string) => invoke<DbDotenvPreview>("database_preview_dotenv", { projectId, serviceId }),
   applyDatabaseDotenv: (projectId: string, serviceId: string, reviewId: string) => invoke<number>("database_apply_dotenv", { projectId, serviceId, reviewId }),
@@ -411,9 +438,9 @@ export const api = {
   previewCleanup: () => invoke<CleanupReview>("preview_cleanup"),
   applyCleanup: (selected: CleanupSelection[]) => invoke<CleanupResult>("apply_cleanup", { selected }),
   settingsPaths: () => invoke<{ dataDir: string; logsDir: string }>("settings_paths"),
-  settingsPathAction: (location: SettingsPath, copy: boolean) => invoke<void>("settings_path_action", { location, copy }),
+  settingsPathAction: (location: SettingsPath, copy: boolean) => invokeNative<void>("settings_path_action", { location, copy }),
   settingsBuildInfo: (connected: boolean) => invoke<SettingsBuildInfo>("settings_build_info", { connected }),
-  saveDiagnostics: (report: string) => invoke<string | null>("save_diagnostics", { report }),
+  saveDiagnostics: (report: string) => invokeNative<string | null>("save_diagnostics", { report }),
   caches: () => invoke<CacheStatus>("caches_status"),
   createCache: (packageId: string, port: number) => invoke<CacheInstance[]>("cache_create", { packageId, port }),
   startCache: (instanceId: string) => invoke<CacheInstance[]>("cache_start", { instanceId }),

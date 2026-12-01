@@ -15,6 +15,7 @@ pub fn run() {
             commands::engine_status,
             commands::probe_engine,
             folder::pick_project_parent,
+            folder::pick_project_folder,
             folder::pick_component_file,
             folder::pick_sqlite_file,
             commands::list_recipes,

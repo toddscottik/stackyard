@@ -14,8 +14,10 @@
       {
         "label": "main",
         "title": "Stackyard",
-        "width": 840,
-        "height": 640
+        "width": 1120,
+        "height": 760,
+        "minWidth": 1024,
+        "minHeight": 700
       }
     ],
     "security": {

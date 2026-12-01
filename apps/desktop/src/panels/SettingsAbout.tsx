@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { api, type Status } from "../api";
+import { shortcutModifier } from "../Shell";
 import { useAction } from "../useAction";
 import { useResource } from "../useResource";
 
@@ -34,6 +35,12 @@ export function SettingsAbout({ native, status }: { native: boolean; status: Sta
       </div>}
     </section>
     <Diagnostics enabled={connected} native={native} />
+    <details className="settings-card">
+      <summary>Keyboard shortcuts</summary>
+      <p>Use <kbd>{shortcutModifier}+Shift+1</kbd> through <kbd>{shortcutModifier}+Shift+6</kbd> to switch sections in menu order.
+        Use <kbd>{shortcutModifier}+,</kbd> to open Settings.</p>
+      <p>Use the Left and Right Arrow keys to switch tabs. Home and End move to the first and last tab.</p>
+    </details>
   </div>;
 }
 

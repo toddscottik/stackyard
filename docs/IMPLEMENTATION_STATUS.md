@@ -34,8 +34,7 @@ Updated 1 December 2026 after Stage 15.1 implementation and macOS verification.
 | 13: Unify components, dependencies and PHP extensions | Implemented through 13.4. Windows 13.1–13.3 desktop checks passed. Stage 13.4 browser workflows and native Mac Memcached CLI/engine checks passed. | Open 13.4 in the native desktop on Windows and macOS. Mac PHP, extension and managed Memcached catalog checks are pending. |
 | 14: Complete project database workflows | Implemented through 14.4. Native macOS PostgreSQL and SQLite checks include fresh-target restore and preservation of current data. | Stage 15.1 project Site workflow. Native MySQL and integrated desktop acceptance remain open. |
 | 15: Complete sites, HTTPS and desktop settings | Implemented through 15.4. Native macOS verified routing, scoped runtime environments, reviewed package cleanup and redacted report saves. | Native PHP, Windows and OS/browser trust remain open. |
-| 16: Desktop usability and failure recovery | Implemented through 16.1. Desktop recovery states, action reviews and shared control ownership checked in Chrome. | Stage 16.2 native controls and keyboard usability. |
-| 16: Finish desktop usability and failure recovery | Not started | All delivered workflows remain usable through keyboard, navigation, cancellation, engine reconnect and offline startup. |
+| 16: Desktop usability and failure recovery | Implemented through 16.2. Keyboard navigation, focus return and the minimum layout passed browser checks. Unicode copy passed on a private macOS pasteboard. | Stage 16.3 bundled fonts and offline rendering. Native picker, save dialog and assistive-technology checks remain open. |
 | 17: Accept the integrated app on Windows and macOS | Not started | A release-candidate acceptance report for Windows 10 x64 and the M1 Pro running macOS 14.5 arm64. |
 | 18: public release | Deferred; depends on 17 | Signing/notarization, distribution, updater, clean-machine release checks and license decisions |
 
@@ -306,3 +305,7 @@ Settings provides General, Web, Data and About sections. Data opens and copies e
 ## Stage 16.1 coordinator handoff — 1 December 2026
 
 The desktop distinguishes unavailable data from an empty inventory and offers recovery at the affected action. The project workspace owns service start and restart. Web settings owns shared Apache restart, and Data settings owns reviewed package cleanup. Stage 16.2 covers native controls and keyboard usability. [Stage 16.1 evidence and checklist](evidence/S16-STATES.md)
+
+## Stage 16.2 coordinator handoff — 1 December 2026
+
+The 1024×700 desktop minimum has a keyboard-accessible section menu. Tab groups, section shortcuts, focus return and reduced motion passed browser checks. Import opens a folder picker labeled for an existing project, and macOS copies through AppKit. Stage 16.3 covers licensed fonts and offline rendering. [Stage 16.2 evidence](evidence/S16-KEYBOARD.md)

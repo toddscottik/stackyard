@@ -1268,6 +1268,7 @@ pub async fn database_credentials(
 
 #[tauri::command]
 pub async fn database_copy(
+    window: tauri::WebviewWindow,
     project_id: String,
     connection_id: String,
     url: bool,
@@ -1278,9 +1279,7 @@ pub async fn database_copy(
     } else {
         credentials.password
     };
-    tauri::async_runtime::spawn_blocking(move || crate::clipboard::write(value))
-        .await
-        .map_err(|_| "Could not complete the clipboard write".to_string())?
+    crate::clipboard::write(window, value).await
 }
 
 fn database_mapping_rows(
@@ -1490,27 +1489,33 @@ pub async fn settings_paths() -> Result<SettingsPaths, String> {
 }
 
 #[tauri::command]
-pub async fn settings_path_action(location: SettingsPath, copy: bool) -> Result<(), String> {
+pub async fn settings_path_action(
+    window: tauri::WebviewWindow,
+    location: SettingsPath,
+    copy: bool,
+) -> Result<(), String> {
     let data = settings_data_dir().await?;
+    if copy {
+        let path = match location {
+            SettingsPath::Data => data,
+            SettingsPath::Logs => data.join("logs"),
+        };
+        return crate::clipboard::write(window, path.display().to_string()).await;
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let path = match location {
             SettingsPath::Data => data,
-            SettingsPath::Logs if copy => data.join("logs"),
             SettingsPath::Logs => stackyard_core::project_actions::open_logs_directory(&data)
                 .map_err(|error| error.to_string())?,
         };
-        if copy {
-            crate::clipboard::write(path.display().to_string())
-        } else {
-            open_target(
-                ProjectAction::Folder,
-                stackyard_core::project_actions::Target {
-                    directory: path,
-                    editor: None,
-                    env: Vec::new(),
-                },
-            )
-        }
+        open_target(
+            ProjectAction::Folder,
+            stackyard_core::project_actions::Target {
+                directory: path,
+                editor: None,
+                env: Vec::new(),
+            },
+        )
     })
     .await
     .map_err(|error| error.to_string())?

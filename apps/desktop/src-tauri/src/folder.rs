@@ -6,6 +6,11 @@ pub async fn pick_project_parent(window: WebviewWindow) -> Result<Option<String>
 }
 
 #[tauri::command]
+pub async fn pick_project_folder(window: WebviewWindow) -> Result<Option<String>, String> {
+    pick_path(window, Selection::ProjectFolder).await
+}
+
+#[tauri::command]
 pub async fn pick_component_file(window: WebviewWindow) -> Result<Option<String>, String> {
     pick_path(window, Selection::Component).await
 }
@@ -46,6 +51,7 @@ pub(crate) async fn pick_diagnostics_destination(
 
 enum Selection {
     ProjectParent,
+    ProjectFolder,
     Component,
     Sqlite,
     Backup,
@@ -67,6 +73,7 @@ impl Selection {
     #[cfg(any(windows, target_os = "macos"))]
     fn title(&self) -> &'static str {
         match self {
+            Self::ProjectFolder => "Choose an existing project folder",
             Self::ProjectParent => "Choose a parent folder for the project",
             Self::Component => "Choose an executable or composer.phar",
             Self::Sqlite => "Choose an existing SQLite file",
@@ -128,9 +135,9 @@ fn pick(window: &WebviewWindow, selection: Selection) -> Result<Option<String>, 
             dialog.SetOptions(
                 dialog.GetOptions()?
                     | match &selection {
-                        Selection::ProjectParent | Selection::CertificateDirectory => {
-                            FOS_PICKFOLDERS
-                        }
+                        Selection::ProjectParent
+                        | Selection::ProjectFolder
+                        | Selection::CertificateDirectory => FOS_PICKFOLDERS,
                         Selection::SaveDatabase(_) | Selection::SaveDiagnostics => {
                             FOS_PATHMUSTEXIST
                         }
@@ -176,7 +183,7 @@ fn pick(_window: &WebviewWindow, selection: Selection) -> Result<Option<String>,
     }
     let directory = matches!(
         selection,
-        Selection::ProjectParent | Selection::CertificateDirectory
+        Selection::ProjectParent | Selection::ProjectFolder | Selection::CertificateDirectory
     );
     // AppKit owns the panel and returns a retained file URL for the selection.
     let panel = NSOpenPanel::openPanel(main);

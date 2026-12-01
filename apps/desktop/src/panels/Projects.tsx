@@ -215,6 +215,7 @@ function Workspace({ project, heading, packages, packagesReady, front, frontErro
   function select(next: Tab) {
     setTab(next);
     remember(tabKey, next);
+    tabRefs.current[next]?.focus();
   }
   function onTabKey(event: KeyboardEvent, index: number) {
     const next = event.key === "Home" ? visibleTabs[0]
@@ -224,7 +225,6 @@ function Workspace({ project, heading, packages, packagesReady, front, frontErro
     if (!next) return;
     event.preventDefault();
     select(next);
-    tabRefs.current[next]?.focus();
   }
   return (
     <section className="project-workspace" aria-labelledby="detail-heading">
@@ -267,7 +267,7 @@ function Workspace({ project, heading, packages, packagesReady, front, frontErro
           onClick={() => select(item)} onKeyDown={(event) => onTabKey(event, index)}>{item}</button>)}
       </div>
       {visibleTabs.map((item) => (
-        <div key={item} className="project-tabpanel" id={`workspace-${item}`} role="tabpanel" aria-labelledby={`tab-${item}`} hidden={tab !== item}>
+        <div key={item} className="project-tabpanel" id={`workspace-${item}`} role="tabpanel" tabIndex={0} aria-labelledby={`tab-${item}`} hidden={tab !== item}>
           {tab === item && item === "Overview" ? <Overview project={project} packages={packages} packagesReady={packagesReady}
             enabled={enabled} refreshProjects={refreshProjects} onManageComponents={onManageComponents} onSite={() => select("Site")} /> : null}
           {tab === item && item === "Dependencies" ? <Dependencies project={project} packages={packages} packagesReady={packagesReady}

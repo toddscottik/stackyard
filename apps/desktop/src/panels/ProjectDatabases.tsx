@@ -79,7 +79,7 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
             </> : <button type="button" className="btn ghost" disabled={disabled}
               aria-label={`Detach ${row.connectionId}`} onClick={() => setConfirmDetach(row.connectionId)}>Detach</button>}
           </div>
-          <Credentials projectId={projectId} connectionId={row.connectionId} enabled={!disabled} />
+          <Credentials projectId={projectId} connectionId={row.connectionId} databaseName={row.databaseName} enabled={!disabled} />
         </li>;
       })}
       {sqlite && <li className="database-entry">
@@ -205,7 +205,9 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
   </div>;
 }
 
-function Credentials({ projectId, connectionId, enabled }: { projectId: string; connectionId: string; enabled: boolean }) {
+function Credentials({ projectId, connectionId, databaseName, enabled }: {
+  projectId: string; connectionId: string; databaseName: string; enabled: boolean;
+}) {
   const { states, run } = useAction();
   const panel = useRef<HTMLDetailsElement>(null);
   const revision = useRef(0);
@@ -242,14 +244,14 @@ function Credentials({ projectId, connectionId, enabled }: { projectId: string; 
           if (request === revision.current && panel.current?.open) setCredentials(value);
         })}>Reveal credentials</button>
       )}
-      <button type="button" className="btn ghost" disabled={!enabled || pending} onClick={() => copy(false)}>Copy password</button>
-      <button type="button" className="btn ghost" disabled={!enabled || pending} onClick={() => copy(true)}>Copy URL</button>
+      <button type="button" className="btn ghost" disabled={!enabled || pending} aria-label={`Copy password for ${databaseName}`} onClick={() => copy(false)}>Copy password</button>
+      <button type="button" className="btn ghost" disabled={!enabled || pending} aria-label={`Copy URL for ${databaseName}`} onClick={() => copy(true)}>Copy URL</button>
     </div>
     {credentials && enabled && <dl className="database-revealed">
       <dt>Password</dt><dd><code>{credentials.password || "(empty)"}</code></dd>
       <dt>Connection URL</dt><dd><code>{credentials.url}</code></dd>
     </dl>}
-    {copied && <p className="hint" role="status">{copied}</p>}
+    <div className="hint" role="status">{copied}</div>
     {states.credential?.error && <p className="action-error" role="alert">{states.credential.error}</p>}
   </details>;
 }
