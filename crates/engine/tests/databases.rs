@@ -707,7 +707,7 @@ async fn native_service_mappings_use_the_driver_url_and_keep_credentials_out_of_
     };
     let engine = Engine::start();
     engine.ready().await;
-    for (role, path) in [("postgres", postgres.clone()), ("node", node)] {
+    for (role, path) in [("postgres", postgres.clone()), ("node", node.clone())] {
         roundtrip(
             &engine.dir,
             EngineCommand::UseExisting {
@@ -719,7 +719,8 @@ async fn native_service_mappings_use_the_driver_url_and_keep_credentials_out_of_
         .unwrap();
     }
     let project = engine.dir.join("mapped");
-    fs::create_dir_all(&project).unwrap();
+    let working_directory = project.join("service with spaces");
+    fs::create_dir_all(&working_directory).unwrap();
     let manifest = r#"schema = 2
 name = "mapped"
 [[scope]]
@@ -731,6 +732,7 @@ lockfile_root = "."
 [[service]]
 id = "driver"
 scope = "app"
+working_directory = "service with spaces"
 command = ["node", "fixture.mjs"]
 readiness = {kind = "process", grace_ms = 600}
 [service.env]
@@ -738,15 +740,20 @@ app_clash = "manifest value"
 [[service]]
 id = "other"
 scope = "app"
+working_directory = "service with spaces"
 command = ["node", "fixture.mjs"]
 readiness = {kind = "process", grace_ms = 600}
 "#;
     fs::write(project.join("stackyard.toml"), manifest).unwrap();
     let psql =
         PathBuf::from(postgres).with_file_name(if cfg!(windows) { "psql.exe" } else { "psql" });
-    fs::write(project.join("fixture-psql"), psql.display().to_string()).unwrap();
+    fs::write(
+        working_directory.join("fixture-psql"),
+        psql.display().to_string(),
+    )
+    .unwrap();
     // The app reads only its injected environment, then runs libpq through the verified local client.
-    fs::write(project.join("fixture.mjs"), r#"import { readFileSync, writeFileSync } from "node:fs";
+    fs::write(working_directory.join("fixture.mjs"), r#"import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 if (process.env.STACKYARD_SERVICE === "other") {
     if (process.env.APP_DATABASE_URL || process.env.APP_DB_HOST || process.env.APP_SQLITE_PATH) process.exit(21);
@@ -928,6 +935,9 @@ setInterval(() => {}, 1000);
     .unwrap();
     assert!(!format!("{mappings:?}").contains(password));
 
+    verify_dotenv_export(&engine, &working_directory, Path::new(&node), &credentials).await;
+    assert!(!project.join(".env").exists());
+
     roundtrip(
         &engine.dir,
         EngineCommand::StartProject {
@@ -936,9 +946,9 @@ setInterval(() => {}, 1000);
     )
     .await
     .unwrap();
-    wait_for_mapped_services(&engine, &project, "mapped").await;
+    wait_for_mapped_services(&engine, &working_directory, "mapped").await;
     for id in ["driver", "other"] {
-        fs::remove_file(project.join(format!("{id}.verified"))).unwrap();
+        fs::remove_file(working_directory.join(format!("{id}.verified"))).unwrap();
     }
     roundtrip(
         &engine.dir,
@@ -948,7 +958,7 @@ setInterval(() => {}, 1000);
     )
     .await
     .unwrap();
-    wait_for_mapped_services(&engine, &project, "mapped").await;
+    wait_for_mapped_services(&engine, &working_directory, "mapped").await;
     let Outcome::Task { id, .. } = roundtrip(
         &engine.dir,
         EngineCommand::Exec {
@@ -994,6 +1004,7 @@ setInterval(() => {}, 1000);
         panic!("expected diagnostics")
     };
     assert!(!report.contains(&credentials.url) && !report.contains(password));
+    assert!(!report.contains("existing-private-value"));
     roundtrip(
         &engine.dir,
         EngineCommand::StopProject {
@@ -1002,6 +1013,89 @@ setInterval(() => {}, 1000);
     )
     .await
     .unwrap();
+    // The second service has no Stackyard mapping and loads the shared .env itself.
+    let script = working_directory.join("fixture.mjs");
+    let original = fs::read(&script).unwrap();
+    fs::write(
+        &script,
+        r#"import { loadEnvFile } from 'node:process';
+if (process.env.STACKYARD_SERVICE === 'other') {
+  loadEnvFile();
+  console.log(process.env.APP_DATABASE_URL, process.env.OTHER);
+  process.exit(11);
+}
+setInterval(() => {}, 1000);
+"#,
+    )
+    .unwrap();
+    let startup = roundtrip(
+        &engine.dir,
+        EngineCommand::StartProject {
+            project_id: "mapped".into(),
+        },
+    )
+    .await;
+    if let Err(error) = startup {
+        assert!(!error.to_string().contains(&credentials.url));
+        assert!(!error.to_string().contains("existing-private-value"));
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+    loop {
+        let Outcome::Project { project: status } = roundtrip(
+            &engine.dir,
+            EngineCommand::ProjectStatus {
+                project_id: "mapped".into(),
+            },
+        )
+        .await
+        .unwrap() else {
+            panic!("expected project status");
+        };
+        let other = status
+            .services
+            .iter()
+            .find(|service| service.id == "other")
+            .unwrap();
+        if other.state == "failed" {
+            assert!(other.detail.contains("service log"));
+            assert!(!other.detail.contains(&credentials.url));
+            assert!(!other.detail.contains("existing-private-value"));
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let Outcome::Logs { text, .. } = roundtrip(
+        &engine.dir,
+        EngineCommand::ReadLogs {
+            project_id: "mapped".into(),
+            service_id: "other".into(),
+            offset: 0,
+        },
+    )
+    .await
+    .unwrap() else {
+        panic!("expected application log");
+    };
+    assert!(text.contains(&credentials.url));
+    assert!(text.contains("existing-private-value"));
+    let Outcome::Diagnostics { report } = roundtrip(&engine.dir, EngineCommand::Diagnostics)
+        .await
+        .unwrap()
+    else {
+        panic!("expected diagnostics");
+    };
+    assert!(!report.contains(&credentials.url) && !report.contains(password));
+    assert!(!report.contains("existing-private-value"));
+    roundtrip(
+        &engine.dir,
+        EngineCommand::StopProject {
+            project_id: "mapped".into(),
+        },
+    )
+    .await
+    .unwrap();
+    fs::write(script, original).unwrap();
     call(
         &engine.dir,
         EngineCommand::DbDetach {
@@ -1040,6 +1134,12 @@ setInterval(() => {}, 1000);
         .unwrap_err()
         .to_string()
         .contains(&format!("Start {instance_id}")));
+    fs::remove_file(working_directory.join(".env")).unwrap();
+    let stopped_export = dotenv_preview(&engine).await;
+    assert!(stopped_export
+        .additions
+        .iter()
+        .any(|name| name == "APP_DB_HOST"));
     roundtrip(
         &engine.dir,
         EngineCommand::DbRemoveMapping {
@@ -1056,6 +1156,191 @@ setInterval(() => {}, 1000);
         .unwrap_err()
         .to_string()
         .contains("SQLite file is missing"));
+}
+
+async fn dotenv_preview(engine: &Engine) -> stackyard_core::database_dotenv::DotenvPreview {
+    let Outcome::DbDotenvPreview { preview } = roundtrip(
+        &engine.dir,
+        EngineCommand::DbPreviewDotenv {
+            project_id: "mapped".into(),
+            service_id: "driver".into(),
+        },
+    )
+    .await
+    .unwrap() else {
+        panic!("expected .env preview");
+    };
+    preview
+}
+
+async fn verify_dotenv_export(
+    engine: &Engine,
+    working_directory: &Path,
+    node: &Path,
+    credentials: &stackyard_core::database_env::DbCredentials,
+) {
+    use stackyard_core::database_env::{DbMapping, DbValue};
+
+    let path = working_directory.join(".env");
+    let apply = |id: &str| EngineCommand::DbApplyDotenv {
+        project_id: "mapped".into(),
+        service_id: "driver".into(),
+        review_id: id.into(),
+    };
+    let created = dotenv_preview(engine).await;
+    assert!(!path.exists());
+    assert!(created.contains_credentials);
+    assert!(matches!(
+        roundtrip(&engine.dir, apply(&created.review_id))
+            .await
+            .unwrap(),
+        Outcome::DbDotenvApplied { added: 3 }
+    ));
+    assert!(!working_directory
+        .join(format!(".env.stackyard-{}", created.review_id))
+        .exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let existing = b"\xef\xbb\xbf# retained\r\nexport app_db_host = 'keep local choice'\r\nOTHER=existing-private-value";
+    fs::write(&path, existing).unwrap();
+    let stale = dotenv_preview(engine).await;
+    let changed = [existing.as_slice(), b"\r\n# external edit"].concat();
+    fs::write(&path, &changed).unwrap();
+    let error = roundtrip(&engine.dir, apply(&stale.review_id))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Preview the export again"));
+    assert_eq!(fs::read(&path).unwrap(), changed);
+
+    let stale = dotenv_preview(engine).await;
+    roundtrip(
+        &engine.dir,
+        EngineCommand::DbAddMapping {
+            project_id: "mapped".into(),
+            mapping: DbMapping {
+                service_id: "driver".into(),
+                variable: "APP_DB_PORT".into(),
+                connection_id: Some("app_db".into()),
+                value: DbValue::Port,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    let error = roundtrip(&engine.dir, apply(&stale.review_id))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Preview the export again"));
+    assert_eq!(fs::read(&path).unwrap(), changed);
+    roundtrip(
+        &engine.dir,
+        EngineCommand::DbRemoveMapping {
+            project_id: "mapped".into(),
+            service_id: "driver".into(),
+            variable: "APP_DB_PORT".into(),
+        },
+    )
+    .await
+    .unwrap();
+
+    let preview = dotenv_preview(engine).await;
+    assert_eq!(
+        Path::new(&preview.path),
+        fs::canonicalize(working_directory)
+            .map(stackyard_core::plain_path)
+            .unwrap()
+            .join(".env")
+    );
+    assert_eq!(preview.additions, ["APP_DATABASE_URL", "APP_SQLITE_PATH"]);
+    assert_eq!(preview.kept, ["APP_DB_HOST"]);
+    assert!(preview.contains_credentials);
+    let reply = format!("{preview:?}");
+    assert!(!reply.contains(&credentials.password) && !reply.contains(&credentials.url));
+    assert!(!reply.contains("existing-private-value"));
+    assert_eq!(fs::read(&path).unwrap(), changed);
+    assert!(matches!(
+        roundtrip(&engine.dir, apply(&preview.review_id))
+            .await
+            .unwrap(),
+        Outcome::DbDotenvApplied { added: 2 }
+    ));
+    let bytes = fs::read(&path).unwrap();
+    let suffix = bytes
+        .strip_prefix(changed.as_slice())
+        .expect("existing bytes preserved");
+    assert!(suffix.starts_with(b"\r\nAPP_DATABASE_URL="));
+    assert!(suffix.ends_with(b"\r\n"));
+
+    let application = std::process::Command::new(node)
+        .current_dir(working_directory)
+        .args([
+            "-e",
+            r#"
+const values = require('node:util').parseEnv(require('node:fs').readFileSync('.env', 'utf8'));
+if (values.APP_DATABASE_URL !== process.env.FIXTURE_URL ||
+    values.app_db_host !== 'keep local choice' ||
+    values.OTHER !== 'existing-private-value' ||
+    !values.APP_SQLITE_PATH?.endsWith('local.sqlite')) process.exit(12);
+"#,
+        ])
+        .env("FIXTURE_URL", &credentials.url)
+        .status()
+        .unwrap();
+    assert!(application.success());
+    assert!(roundtrip(&engine.dir, apply(&preview.review_id))
+        .await
+        .is_err());
+    let settled = dotenv_preview(engine).await;
+    assert!(settled.additions.is_empty());
+    assert!(!settled.contains_credentials);
+    #[cfg(unix)]
+    let original_permissions = {
+        use std::os::unix::fs::PermissionsExt;
+        let permissions = fs::metadata(&path).unwrap().permissions();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+        permissions
+    };
+    assert!(matches!(
+        roundtrip(&engine.dir, apply(&settled.review_id))
+            .await
+            .unwrap(),
+        Outcome::DbDotenvApplied { added: 0 }
+    ));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    #[cfg(unix)]
+    fs::set_permissions(&path, original_permissions).unwrap();
+
+    let link = working_directory.join("fixture-linked.env");
+    fs::hard_link(&path, &link).unwrap();
+    let refuses_link = |result: stackyard_core::Result<Outcome>| {
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("ordinary, unlinked file"));
+    };
+    let request = || EngineCommand::DbPreviewDotenv {
+        project_id: "mapped".into(),
+        service_id: "driver".into(),
+    };
+    refuses_link(roundtrip(&engine.dir, request()).await);
+    fs::remove_file(&link).unwrap();
+    #[cfg(unix)]
+    {
+        fs::rename(&path, &link).unwrap();
+        std::os::unix::fs::symlink(&link, &path).unwrap();
+        refuses_link(roundtrip(&engine.dir, request()).await);
+        assert_eq!(fs::read(&link).unwrap(), bytes);
+        fs::remove_file(&path).unwrap();
+        fs::rename(link, path).unwrap();
+    }
 }
 
 async fn wait_for_mapped_services(engine: &Engine, project: &Path, project_id: &str) {

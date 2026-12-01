@@ -846,27 +846,52 @@ pub(crate) fn file_identity(file: &File) -> Result<String> {
 
 #[cfg(windows)]
 pub(crate) fn file_identity(file: &File) -> Result<String> {
+    let info = windows_file_information(file)?;
+    Ok(format!(
+        "{}:{}:{}",
+        info.volume_serial, info.index_high, info.index_low
+    ))
+}
+
+pub(crate) fn file_link_count(file: &File) -> Result<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(file
+            .metadata()
+            .map_err(|error| Error::io("read file links", error))?
+            .nlink())
+    }
+    #[cfg(windows)]
+    {
+        Ok(windows_file_information(file)?.links.into())
+    }
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct WindowsFileInformation {
+    attributes: u32,
+    created: [u32; 2],
+    accessed: [u32; 2],
+    modified: [u32; 2],
+    volume_serial: u32,
+    file_size: [u32; 2],
+    links: u32,
+    index_high: u32,
+    index_low: u32,
+}
+
+#[cfg(windows)]
+fn windows_file_information(file: &File) -> Result<WindowsFileInformation> {
     use std::mem::MaybeUninit;
     use std::os::windows::io::AsRawHandle;
-
-    #[repr(C)]
-    struct FileInformation {
-        attributes: u32,
-        created: [u32; 2],
-        accessed: [u32; 2],
-        modified: [u32; 2],
-        volume_serial: u32,
-        file_size: [u32; 2],
-        links: u32,
-        index_high: u32,
-        index_low: u32,
-    }
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetFileInformationByHandle(
             handle: std::os::windows::io::RawHandle,
-            info: *mut FileInformation,
+            info: *mut WindowsFileInformation,
         ) -> i32;
     }
 
@@ -875,11 +900,7 @@ pub(crate) fn file_identity(file: &File) -> Result<String> {
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
         return Err(Error::io("read file identity", io::Error::last_os_error()));
     }
-    let info = unsafe { info.assume_init() };
-    Ok(format!(
-        "{}:{}:{}",
-        info.volume_serial, info.index_high, info.index_low
-    ))
+    Ok(unsafe { info.assume_init() })
 }
 
 #[cfg(windows)]

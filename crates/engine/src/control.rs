@@ -174,7 +174,7 @@ fn run_launch(
         log_path,
     )?;
     let output = || {
-        if launch.has_database_credentials {
+        if launch.sensitive_output || launch.working_directory.join(".env").exists() {
             "Output is available in the service exec log.".into()
         } else {
             stackyard_core::log_tail_since(log_path, log_offset, 4_000)

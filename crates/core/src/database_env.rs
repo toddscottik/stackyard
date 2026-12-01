@@ -137,18 +137,31 @@ pub(crate) fn resolve(
     service: &ServiceSpec,
 ) -> Result<ResolvedDbEnv> {
     let store = Store::open(data_dir)?;
+    let mappings = store.db_mappings(&project.id, Some(&service.id))?;
+    resolve_mappings(&store, project, service, mappings, true)
+}
+
+pub(crate) fn resolve_mappings(
+    store: &Store,
+    project: &ProjectRecord,
+    service: &ServiceSpec,
+    mappings: impl IntoIterator<Item = DbMapping>,
+    check_reachability: bool,
+) -> Result<ResolvedDbEnv> {
     let mut resolved = ResolvedDbEnv::default();
     let mut connections = HashMap::new();
-    for mapping in store.db_mappings(&project.id, Some(&service.id))? {
+    for mapping in mappings {
         validate_variable(service, &mapping.variable)?;
         let value = match (mapping.value, &mapping.connection_id) {
-            (DbValue::SqlitePath, None) => sqlite_path(&store, project)?,
+            (DbValue::SqlitePath, None) => sqlite_path(store, project)?,
             (value, Some(id)) if value != DbValue::SqlitePath => {
                 let binding = match connections.entry(id.clone()) {
                     std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                     std::collections::hash_map::Entry::Vacant(entry) => {
-                        let binding = require_binding(&store, &project.id, id)?;
-                        check_available(&store, &binding)?;
+                        let binding = require_binding(store, &project.id, id)?;
+                        if check_reachability {
+                            check_available(store, &binding)?;
+                        }
                         entry.insert(binding)
                     }
                 };

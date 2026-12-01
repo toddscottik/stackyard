@@ -74,6 +74,8 @@ pub fn run() {
             commands::database_credentials,
             commands::database_copy,
             commands::database_mappings,
+            commands::database_preview_dotenv,
+            commands::database_apply_dotenv,
             commands::database_add_mapping,
             commands::database_remove_mapping,
             commands::database_attach,

@@ -32,6 +32,8 @@ Stage 11 adds **Create project** for Node HTTP, Next.js, Flask, and FastAPI. Cho
 
 Stage 12 adds **Import project** for existing applications. Inspect a folder, review the evidence and edit the proposed scopes, commands, ports and site. Preview shows the proposed `stackyard.toml` before you save it. Use the project's **Configuration** tab for later edits, editor access and reload. Forget detaches a stopped, unpublished project and keeps its files and database data. See [import detection and preservation rules](docs/decisions/0010-import-configuration.md).
 
+To export database mappings, open the project's **Databases** tab and choose **Service environment → Export to .env**. Select a service and preview the path and variable names before writing. The file goes in the service's working directory, and existing assignments keep their values. Exported credentials are plaintext. Keep the file out of version control. [Stage 14.3 evidence](docs/evidence/S14-DOTENV.md)
+
 Development commands, from the repository root:
 
 ```text

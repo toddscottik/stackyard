@@ -1187,6 +1187,16 @@ fn print_outcome(outcome: &Outcome) {
                 println!("{} {}", mapping.service_id, mapping.variable);
             }
         }
+        Outcome::DbDotenvPreview { preview } => {
+            println!("{}", preview.path);
+            for variable in &preview.additions {
+                println!("Add {variable}");
+            }
+            for variable in &preview.kept {
+                println!("Keep {variable}");
+            }
+        }
+        Outcome::DbDotenvApplied { added } => println!("Added {added} variables to .env."),
         Outcome::Databases { view } => {
             println!("{}", view.message);
             if view.instances.is_empty() {

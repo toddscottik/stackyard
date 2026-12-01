@@ -70,7 +70,7 @@ pub struct Launch {
     pub working_directory: PathBuf,
     pub env: Vec<(String, String)>,
     pub env_remove: Vec<String>,
-    pub has_database_credentials: bool,
+    pub sensitive_output: bool,
 }
 
 impl std::fmt::Debug for Launch {
@@ -373,6 +373,8 @@ pub fn service_launch(
         env.push(("VIRTUAL_ENV".to_string(), env_dir.display().to_string()));
     }
     let db_env = crate::database_env::resolve(data_dir, project, service)?;
+    // Services may read a reviewed export (or their own .env) without receiving mapped credentials.
+    let sensitive_output = db_env.has_credentials || working_directory.join(".env").exists();
     env.extend(db_env.entries);
     Ok(Launch {
         program,
@@ -380,7 +382,7 @@ pub fn service_launch(
         working_directory,
         env,
         env_remove,
-        has_database_credentials: db_env.has_credentials,
+        sensitive_output,
     })
 }
 

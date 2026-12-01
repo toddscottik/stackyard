@@ -328,6 +328,15 @@ pub enum Command {
         service_id: String,
         variable: String,
     },
+    DbPreviewDotenv {
+        project_id: String,
+        service_id: String,
+    },
+    DbApplyDotenv {
+        project_id: String,
+        service_id: String,
+        review_id: String,
+    },
     DbMigrate,
     SqliteUse {
         project_id: String,
@@ -490,6 +499,12 @@ pub enum Outcome {
     },
     DbMappings {
         mappings: Vec<crate::database_env::DbMapping>,
+    },
+    DbDotenvPreview {
+        preview: crate::database_dotenv::DotenvPreview,
+    },
+    DbDotenvApplied {
+        added: usize,
     },
     Updates {
         notices: Vec<crate::updates::UpdateNotice>,

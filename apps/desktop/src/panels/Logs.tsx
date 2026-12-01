@@ -112,6 +112,7 @@ export function Logs({
         </button>
       </div>
       <p className="hint">{selected ? `${selected.runtime || "service"} · ${selected.state}` : "Select a service to read its output."}{loading ? " · Updating…" : ""}</p>
+      {text && <p className="hint">Application output can contain credentials. Review it before sharing.</p>}
       {error ? <p className="error" role="alert">Log read failed: {error}. Retrying…</p> : null}
       {text ? <pre ref={outputRef} className="output" tabIndex={0} aria-label={`${selection} service log`}>{text}</pre> : <p className="empty">No log output yet for {selection || "this project"}.</p>}
     </section>

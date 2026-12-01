@@ -26,6 +26,8 @@ Updated 4 November 2026. This is not a claim that the full Windows 10 and macOS 
 - Application updates are not downloaded. Upstream release news is not an installable package.
 - `deps recover` reinstalls from the lockfile. It does not roll back package scripts.
 - Passwords are mode `0600` files under the data directory. Windows Credential Manager and macOS Keychain are not wired up.
+- A reviewed `.env` export can write plaintext database credentials to the service's working directory. Keep the file out of version control. Stackyard leaves existing assignments and file permissions in place. A newly created file has mode `0600` on macOS and inherits the folder's ACL on Windows. Some raw credentials require a Connection URL mapping so they can be percent-encoded.
+- Application-emitted service and exec logs can contain credentials. Review raw logs before sharing them. Diagnostic exports omit raw logs and `.env` contents. Startup and exec summaries direct you to the logs for launches with mapped credentials or a `.env` file in the working directory.
 - Mailpit is not included.
 - Windows PHP 8.5.11/8.5.12-1 NTS, Composer 2.11.1 and publisher-verified memcached 3.4.0 are available. The extension is supplied by ServBay's verified archive. Desktop PHP Stack supports isolated profiles, compatible extension downloads and PHP-only live rollout and rollback.
 - PHP FastCGI document roots, `.htaccess` rewrites, POST/upload and generated-CA HTTPS passed on Windows. Actual OS/browser trust is still unverified; curl's explicit test CA is not system trust.

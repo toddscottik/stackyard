@@ -46,7 +46,7 @@ export function ProjectImport({ enabled, onImport }: { enabled: boolean; onImpor
   }
   const reviewOnly = inspection?.existing && !inspection.project_id && !inspection.form;
   return <section className="config-card" aria-label="Import project">
-    <h3>Import a project</h3><p className="hint">Choose a folder. Stackyard inspects its files and shows the evidence behind each suggestion.</p>
+    <p className="hint">Choose a folder. Stackyard inspects its files and shows the evidence behind each suggestion.</p>
     <div className="config-path"><label className="sr-only" htmlFor="import-root">Project folder</label>
       <input id="import-root" className="input" value={root} disabled={busy !== ""} onChange={e => { setRoot(e.target.value); setInspection(null); setForm(null); invalidate(); }} placeholder="Path to project folder" />
       <button className="btn" type="button" disabled={!enabled || busy !== ""} onClick={() => void browse()}>Browse…</button>

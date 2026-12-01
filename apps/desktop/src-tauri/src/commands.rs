@@ -1214,6 +1214,40 @@ pub async fn database_mappings(
 }
 
 #[tauri::command]
+pub async fn database_preview_dotenv(
+    project_id: String,
+    service_id: String,
+) -> Result<stackyard_core::database_dotenv::DotenvPreview, String> {
+    match call(Command::DbPreviewDotenv {
+        project_id,
+        service_id,
+    })
+    .await?
+    {
+        Outcome::DbDotenvPreview { preview } => Ok(preview),
+        _ => Err("The engine did not return an .env preview".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn database_apply_dotenv(
+    project_id: String,
+    service_id: String,
+    review_id: String,
+) -> Result<usize, String> {
+    match call(Command::DbApplyDotenv {
+        project_id,
+        service_id,
+        review_id,
+    })
+    .await?
+    {
+        Outcome::DbDotenvApplied { added } => Ok(added),
+        _ => Err("The engine did not confirm the .env export".into()),
+    }
+}
+
+#[tauri::command]
 pub async fn database_add_mapping(
     project_id: String,
     mapping: stackyard_core::database_env::DbMapping,

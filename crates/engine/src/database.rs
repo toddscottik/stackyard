@@ -12,6 +12,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use stackyard_core::database_dotenv::DotenvReviews;
 use stackyard_core::{
     check_sqlite, contained_sqlite, port_is_free, random_secret, read_secret, redact,
     require_empty_data_dir, require_ident, sqlite_backup, sqlite_init, sqlite_read, sqlite_write,
@@ -24,6 +25,7 @@ use crate::group::{self, GroupProcess};
 pub struct Databases {
     data_dir: PathBuf,
     running: Mutex<Vec<(String, GroupProcess)>>,
+    dotenv: DotenvReviews,
 }
 
 impl Databases {
@@ -31,7 +33,22 @@ impl Databases {
         Self {
             data_dir,
             running: Mutex::new(Vec::new()),
+            dotenv: DotenvReviews::default(),
         }
+    }
+
+    pub fn preview_dotenv(&self, project: &str, service: &str) -> Result<Outcome> {
+        Ok(Outcome::DbDotenvPreview {
+            preview: self.dotenv.preview(&self.data_dir, project, service)?,
+        })
+    }
+
+    pub fn apply_dotenv(&self, project: &str, service: &str, review: &str) -> Result<Outcome> {
+        Ok(Outcome::DbDotenvApplied {
+            added: self
+                .dotenv
+                .apply(&self.data_dir, project, service, review)?,
+        })
     }
 
     pub fn shutdown(&self) {

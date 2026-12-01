@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { api, type Databases, type DbMapping, type DbValue, type Project } from "../api";
+import { api, type Databases, type DbDotenvPreview, type DbMapping, type DbValue, type Project } from "../api";
 import { useAction } from "../useAction";
 import { useResource } from "../useResource";
 
@@ -43,7 +43,7 @@ export function ServiceDatabaseMappings({ projectId, services, databases, enable
     });
   }
 
-  return <section className="block database-mappings" aria-label="Service environment">
+  return <section className="project-panel database-mappings" aria-label="Service environment">
     <h3>Service environment</h3>
     <p className="hint">Mappings apply the next time the selected service starts. Stackyard rejects variables already set by the manifest.</p>
     {resource.error && <p className="action-error" role="alert">{resource.error}{" "}
@@ -59,12 +59,14 @@ export function ServiceDatabaseMappings({ projectId, services, databases, enable
         const missing = databases && (row.connectionId ? !connection : !sqlite);
         const status = !rowService ? "Service removed" : missing ? "Connection missing"
           : connection && !connection.external && server?.state !== "running" ? "Instance stopped or unavailable" : "";
-        return <li className="database-entry" key={JSON.stringify([row.serviceId, row.variable])}>
-          <div className="database-entry-heading">
-            <strong className="mono">{row.variable}</strong>
-            {status && <span className="pill warn">{status}</span>}
+        return <li className="database-entry database-mapping-entry" key={JSON.stringify([row.serviceId, row.variable])}>
+          <div>
+            <div className="database-entry-heading">
+              <strong className="mono">{row.variable}</strong>
+              {status && <span className="pill warn">{status}</span>}
+            </div>
+            <p className="hint">{row.serviceId} · {labels.get(row.value)} · {connection ? connection.databaseName : row.connectionId ?? "SQLite"}</p>
           </div>
-          <p className="hint">{row.serviceId} · {labels.get(row.value)} · {connection ? connection.databaseName : row.connectionId ?? "SQLite"}</p>
           <button type="button" className="btn ghost" disabled={disabled}
             aria-label={`Remove ${row.variable} from ${row.serviceId}`}
             onClick={() => change(() => api.removeDatabaseMapping(projectId, row.serviceId, row.variable), "Mapping removed.")}>Remove mapping</button>
@@ -119,7 +121,61 @@ export function ServiceDatabaseMappings({ projectId, services, databases, enable
         </fieldset>
       </form>
     </details>
+    {!disabled && rows.some((row) => services.some((item) => item.id === row.serviceId)) &&
+      <DotenvExport key={projectId} projectId={projectId} serviceIds={services.filter((item) =>
+        rows.some((row) => row.serviceId === item.id)).map((item) => item.id)} />}
     {message && <p className="hint" role="status">{message}</p>}
     {states.change?.error && <p className="action-error" role="alert">{states.change.error}</p>}
   </section>;
+}
+
+function DotenvExport({ projectId, serviceIds }: { projectId: string; serviceIds: string[] }) {
+  const [selection, setSelection] = useState("");
+  const [preview, setPreview] = useState<DbDotenvPreview>();
+  const [added, setAdded] = useState<number>();
+  const { states, run } = useAction();
+  const serviceId = serviceIds.includes(selection) ? selection : "";
+  const exportState = states[serviceId];
+
+  return <details className="database-dotenv">
+    <summary>Export to .env</summary>
+    <fieldset className="database-fields" disabled={exportState?.pending}>
+      <div className="field">
+        <label htmlFor="db-dotenv-service">Service to export</label>
+        <select id="db-dotenv-service" className="input" value={serviceId} onChange={(event) => {
+          setSelection(event.target.value);
+          setPreview(undefined);
+          setAdded(undefined);
+        }}>
+          <option value="">Choose a service</option>
+          {serviceIds.map((id) => <option key={id} value={id}>{id}</option>)}
+        </select>
+      </div>
+      <button type="button" className="btn" disabled={!serviceId} onClick={() => void run(serviceId, async () => {
+        setPreview(undefined);
+        setAdded(undefined);
+        setPreview(await api.previewDatabaseDotenv(projectId, serviceId));
+      })}>Preview .env</button>
+      {preview && serviceId && <div className="database-entry" aria-label="Dotenv review" role="group">
+        <p className="mono database-dotenv-path">{preview.path}</p>
+        {preview.additions.length > 0 && <div>
+          <strong>Add variables</strong>
+          <ul className="database-dotenv-names">{preview.additions.map((name) => <li key={name} className="mono">{name}</li>)}</ul>
+        </div>}
+        {preview.kept.length > 0 && <div>
+          <strong>Keep existing values</strong>
+          <ul className="database-dotenv-names">{preview.kept.map((name) => <li key={name} className="mono">{name}</li>)}</ul>
+        </div>}
+        {preview.containsCredentials && <p className="hint">This writes credentials in plaintext. Keep the file out of version control.</p>}
+        {preview.additions.length === 0 ? <p className="hint">No variables to add.</p> :
+          <button type="button" className="btn primary" onClick={() => void run(serviceId, async () => {
+            setPreview(undefined);
+            setAdded(await api.applyDatabaseDotenv(projectId, serviceId, preview.reviewId));
+          })}>Write .env</button>}
+      </div>}
+      {exportState?.pending && <p className="hint" role="status">Working with .env…</p>}
+      {exportState?.error && <p className="action-error" role="alert">{exportState.error}</p>}
+      {added !== undefined && <p className="hint" role="status">Added {added} {added === 1 ? "variable" : "variables"} to .env.</p>}
+    </fieldset>
+  </details>;
 }

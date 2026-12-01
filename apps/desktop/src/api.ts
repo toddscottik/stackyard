@@ -188,6 +188,13 @@ export type SqliteFile = { projectId: string; path: string };
 export type DbCredentials = { url: string; password: string };
 export type DbValue = "url" | "host" | "port" | "database" | "user" | "password" | "sqlite_path";
 export type DbMapping = { serviceId: string; variable: string; connectionId: string | null; value: DbValue };
+export type DbDotenvPreview = {
+  reviewId: string;
+  path: string;
+  additions: string[];
+  kept: string[];
+  containsCredentials: boolean;
+};
 export type Databases = {
   instances: DbInstance[];
   bindings: DbBinding[];
@@ -330,6 +337,8 @@ export const api = {
   databaseCredentials: (projectId: string, connectionId: string) => invoke<DbCredentials>("database_credentials", { projectId, connectionId }),
   copyDatabaseCredential: (projectId: string, connectionId: string, url: boolean) => invoke<void>("database_copy", { projectId, connectionId, url }),
   databaseMappings: (projectId: string) => invoke<DbMapping[]>("database_mappings", { projectId }),
+  previewDatabaseDotenv: (projectId: string, serviceId: string) => invoke<DbDotenvPreview>("database_preview_dotenv", { projectId, serviceId }),
+  applyDatabaseDotenv: (projectId: string, serviceId: string, reviewId: string) => invoke<number>("database_apply_dotenv", { projectId, serviceId, reviewId }),
   addDatabaseMapping: (projectId: string, mapping: DbMapping) => invoke<DbMapping[]>("database_add_mapping", { projectId, mapping }),
   removeDatabaseMapping: (projectId: string, serviceId: string, variable: string) => invoke<DbMapping[]>("database_remove_mapping", { projectId, serviceId, variable }),
   attachDatabase: (input: {

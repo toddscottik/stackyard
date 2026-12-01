@@ -13,7 +13,7 @@ use stackyard_core::{
 };
 
 use crate::group::{self, GroupProcess};
-use crate::readiness::{self, Wait};
+use crate::readiness::{wait_ready, Wait};
 
 pub struct Supervisor {
     data_dir: PathBuf,
@@ -593,7 +593,8 @@ impl Supervisor {
             }
             let launch = service_launch(&self.data_dir, project, service, port, &service.command)?;
             self.observe(project, service, "pending", None)?;
-            let log_offset = (!launch.has_database_credentials)
+            let dotenv = launch.working_directory.join(".env");
+            let log_offset = (!launch.sensitive_output)
                 .then(|| std::fs::metadata(&log_path).map_or(0, |meta| meta.len()));
             let _ = append_log(
                 &log_path,
@@ -617,7 +618,7 @@ impl Supervisor {
                 &mut group,
                 service,
                 port,
-                log_offset.map(|offset| (log_path.as_path(), offset)),
+                || service_output(&log_path, log_offset, &dotenv),
                 cancel,
                 &self.shutdown,
                 &stop,
@@ -665,6 +666,7 @@ impl Supervisor {
                         stop,
                         log_path,
                         log_offset,
+                        dotenv,
                     );
                     return Ok(true);
                 }
@@ -745,6 +747,7 @@ impl Supervisor {
         stop: Arc<AtomicBool>,
         log_path: PathBuf,
         mut log_offset: Option<u64>,
+        mut dotenv: PathBuf,
     ) {
         let supervisor = Arc::clone(self);
         let key = live_key(&project.id, &service.id);
@@ -769,13 +772,10 @@ impl Supervisor {
                     return;
                 }
                 let detail = match status {
-                    Ok(status) => match log_offset {
-                        Some(offset) => format!(
-                            "exited {status}\n{}",
-                            stackyard_core::log_tail_since(&log_path, offset, 800)
-                        ),
-                        None => format!("exited {status}. Output is available in the service log."),
-                    },
+                    Ok(status) => format!(
+                        "exited {status}\n{}",
+                        service_output(&log_path, log_offset, &dotenv)
+                    ),
                     Err(err) => err.to_string(),
                 };
                 if service.restart == RestartPolicy::OnFailure
@@ -824,8 +824,9 @@ impl Supervisor {
                             return;
                         }
                     };
-                    log_offset = (!launch.has_database_credentials)
+                    log_offset = (!launch.sensitive_output)
                         .then(|| std::fs::metadata(&log_path).map_or(0, |meta| meta.len()));
+                    dotenv = launch.working_directory.join(".env");
                     let _ = supervisor.observe(&project, &service, "pending", None);
                     let Ok(mut next) = group::spawn_grouped_scoped(
                         &launch.program,
@@ -853,7 +854,7 @@ impl Supervisor {
                         &mut next,
                         &service,
                         port,
-                        log_offset.map(|offset| (log_path.as_path(), offset)),
+                        || service_output(&log_path, log_offset, &dotenv),
                         &AtomicBool::new(false),
                         &supervisor.shutdown,
                         &stop,
@@ -1121,16 +1122,11 @@ impl Supervisor {
     }
 }
 
-fn wait_ready(
-    group: &mut GroupProcess,
-    service: &ServiceSpec,
-    port: u16,
-    log: Option<(&Path, u64)>,
-    cancel: &AtomicBool,
-    shutdown: &AtomicBool,
-    stop: &AtomicBool,
-) -> Wait {
-    readiness::wait_ready(group, service, port, log, cancel, shutdown, stop)
+fn service_output(log: &Path, offset: Option<u64>, dotenv: &Path) -> String {
+    match offset {
+        Some(offset) if !dotenv.exists() => stackyard_core::log_tail_since(log, offset, 800),
+        _ => "Output is available in the service log.".into(),
+    }
 }
 
 fn reserve_port(requested: u16) -> Result<u16> {

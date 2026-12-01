@@ -46,8 +46,12 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
     });
   }
 
-  return <section className="block project-databases" aria-label="Project databases">
-    <h3>Connections</h3>
+  return <div className="project-databases project-panel-grid">
+    <section className="project-panel" aria-labelledby="project-connections-heading">
+    <header className="project-panel-heading">
+      <h3 id="project-connections-heading">Connections</h3>
+      <button type="button" className="btn" onClick={onManageInstances}>Manage instances</button>
+    </header>
     {!databases && <p className="hint">Connection details appear when database status is available.</p>}
     {databases && bindings.length === 0 && !sqlite && <p className="empty">This project has no database connections.</p>}
     <ul className="slips">
@@ -85,7 +89,6 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
           onClick={() => action(() => api.checkDatabase(projectId, null))}>Check SQLite file</button>
       </li>}
     </ul>
-    <ServiceDatabaseMappings projectId={projectId} services={services} databases={databases} enabled={enabled} />
     <details>
       <summary>Create database and user</summary>
       {running.length === 0 && <p className="hint">Start a managed MySQL or PostgreSQL instance to create a database.</p>}
@@ -193,12 +196,13 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
         </fieldset>
       </form>
     </details>
-    <button type="button" className="btn ghost" onClick={onManageInstances}>Manage instances</button>
     {states.change?.pending && <p className="hint" role="status">Updating project databases…</p>}
     {result && <p className="hint" role="status">{result}</p>}
     {states.change?.error && <p className="action-error" role="alert">{states.change.error}</p>}
     {states.browse?.error && <p className="action-error" role="alert">{states.browse.error}</p>}
-  </section>;
+    </section>
+    <ServiceDatabaseMappings projectId={projectId} services={services} databases={databases} enabled={enabled} />
+  </div>;
 }
 
 function Credentials({ projectId, connectionId, enabled }: { projectId: string; connectionId: string; enabled: boolean }) {

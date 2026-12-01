@@ -744,6 +744,15 @@ async fn dispatch(
                 data_dir, project_id, service_id, variable,
             )?,
         }),
+        Command::DbPreviewDotenv {
+            project_id,
+            service_id,
+        } => databases.preview_dotenv(project_id, service_id),
+        Command::DbApplyDotenv {
+            project_id,
+            service_id,
+            review_id,
+        } => databases.apply_dotenv(project_id, service_id, review_id),
         Command::DbMigrate => databases.migrate(),
         Command::SqliteUse { project_id, path } => databases.sqlite_use(project_id, path),
         Command::SqliteSelect { project_id, path } => databases.sqlite_select(project_id, path),

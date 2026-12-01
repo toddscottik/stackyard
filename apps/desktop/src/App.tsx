@@ -98,6 +98,7 @@ export function App() {
         {enabled ? <ResourceNotice name="Apache status" resource={front} /> : null}
         <Projects
           projects={known ?? []}
+          loading={enabled && known === undefined && !projects.error}
           selected={selected}
           workspaceRequest={workspaceRequest}
           onSelect={chooseProject}

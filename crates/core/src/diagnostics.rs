@@ -21,6 +21,7 @@ Application updates are not downloaded by Stackyard.\n\
 Ports below 1024 are refused. The system trust store is not modified.\n\
 MySQL has no SHA256 catalog entry. macOS Apache, MySQL, and PostgreSQL have no approved catalog archive.\n\
 Passwords are files in the data directory, not Credential Manager or Keychain.\n\
+Application-emitted logs can contain credentials. Diagnostic exports omit raw logs and .env contents.\n\
 Mailpit is not included.\n\
 The user's own projects were not part of this export.";
 

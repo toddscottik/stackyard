@@ -2,12 +2,11 @@
 //! TCP only connects; a process worker never needs a listening endpoint.
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use stackyard_core::{log_tail_since, ReadinessSpec, ServiceSpec};
+use stackyard_core::{ReadinessSpec, ServiceSpec};
 
 use crate::group::GroupProcess;
 
@@ -36,17 +35,11 @@ pub(crate) fn wait_ready(
     group: &mut GroupProcess,
     service: &ServiceSpec,
     port: u16,
-    log: Option<(&Path, u64)>,
+    detail_output: impl Fn() -> String,
     cancel: &AtomicBool,
     shutdown: &AtomicBool,
     stop: &AtomicBool,
 ) -> Wait {
-    let detail_output = || {
-        log.map_or_else(
-            || "Output is available in the service log.".into(),
-            |(path, offset)| log_tail_since(path, offset, 800),
-        )
-    };
     let started = Instant::now();
     let timeout = match &service.readiness {
         ReadinessSpec::Http { timeout_secs, .. } | ReadinessSpec::Tcp { timeout_secs } => {

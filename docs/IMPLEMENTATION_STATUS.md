@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 1 December 2026 after Stage 14.2 implementation and macOS verification.
+Updated 1 December 2026 after Stage 14.3 implementation and macOS verification.
 
 ## Completed preparation
 
@@ -32,7 +32,7 @@ Updated 1 December 2026 after Stage 14.2 implementation and macOS verification.
 | 11: Create runnable projects from the desktop | Done on Windows. All four desktop starter flows passed, including FastAPI with managed CPython and reload. Mac pending. | Begin Stage 12.1 read-only import detection. Repeat desktop acceptance on macOS 14.5 arm64 when available. |
 | 12: Import applications and edit their configuration | Done on Windows. Read-only detection, checked configuration save, reload and stopped-project forget passed. Mac pending. | Repeat the desktop import checks on macOS 14.5 arm64 when available. |
 | 13: Unify components, dependencies and PHP extensions | Implemented through 13.4. Windows 13.1–13.3 desktop checks passed. Stage 13.4 browser workflows and native Mac Memcached CLI/engine checks passed. | Open 13.4 in the native desktop on Windows and macOS. Mac PHP, extension and managed Memcached catalog checks are pending. |
-| 14: Complete project database workflows | Implemented through 14.2. Native macOS PostgreSQL and SQLite evidence covers instance and project controls, and a Node service authenticated using its mapped PostgreSQL URL. | Stage 14.3 reviewed .env output and diagnostics. Native MySQL and desktop acceptance remain open. |
+| 14: Complete project database workflows | Implemented through 14.3. Native macOS PostgreSQL and SQLite evidence covers instance and project controls, mapped PostgreSQL credentials in a Node service, and reviewed `.env` export. | Stage 14.4 backup and restore. Native MySQL and integrated desktop acceptance remain open. |
 | 15: Complete sites, HTTPS and desktop settings | Not started | Project Site and global Web/Data settings provide the real routing and host-integration controls. |
 | 16: Finish desktop usability and failure recovery | Not started | All delivered workflows remain usable through keyboard, navigation, cancellation, engine reconnect and offline startup. |
 | 17: Accept the integrated app on Windows and macOS | Not started | A release-candidate acceptance report for Windows 10 x64 and the M1 Pro running macOS 14.5 arm64. |
@@ -277,3 +277,7 @@ connections. The Sonoma arm64 native run covered PostgreSQL login with
 reserved characters, service start and restart, SQLite path injection,
 and credential-free control errors. Stage 14.3 .env preview is next.
 [Stage 14.2 evidence](evidence/S14-DATABASE-MAPPINGS.md)
+
+## Stage 14.3 coordinator handoff — 1 December 2026
+
+A service can preview which mapped variables will be added to its `.env` and which assignments will be kept. The engine rejects stale reviews and preserves existing bytes when appending. Native macOS PostgreSQL and Node verification covered reserved-character URLs, a changed file and mapping, linked destinations, a service that reads `.env` directly, and diagnostic redaction. Chrome verified the panel with a mock desktop bridge. Stage 14.4 backup and restore is next. [Stage 14.3 evidence](evidence/S14-DOTENV.md)

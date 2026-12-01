@@ -19,6 +19,17 @@
   margin-bottom: 6px;
 }
 
+.database-mapping-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.database-mapping-entry .database-entry-heading {
+  justify-content: start;
+}
+
 .database-entry p.hint,
 .database-fields p.hint {
   margin: 0 0 6px;
@@ -72,6 +83,10 @@
   padding-block: 8px 0;
 }
 
+.project-databases .database-entry > .row {
+  margin-bottom: 0;
+}
+
 .database-credentials .row {
   margin-block: 8px;
 }
@@ -85,4 +100,24 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   user-select: text;
+}
+
+.database-dotenv .database-fields {
+  margin-top: 12px;
+}
+
+.database-dotenv .database-entry {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  width: 100%;
+}
+
+.database-dotenv-path {
+  margin: 0;
+}
+
+.database-dotenv-names {
+  margin: 4px 0 0;
+  padding-inline-start: 20px;
 }

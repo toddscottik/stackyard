@@ -10,6 +10,7 @@ mod client;
 pub mod configuration;
 pub mod create;
 mod database;
+pub mod database_dotenv;
 pub mod database_env;
 pub mod dependency_overview;
 mod deps;

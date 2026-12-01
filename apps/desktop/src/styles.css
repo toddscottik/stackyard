@@ -2,7 +2,6 @@
    Face: IBM Plex Mono on ports, pids, and paths.
    Canvas at 1440: sidebar 228 + sheet. Sheet outer = 1440 - 228 - 8 = 1204.
    Sheet padding 24 + 24. Content = 1156.
-   Projects: 1.15fr + 24 + 0.85fr = (1156 - 24) = 1132 → 651 + 481.
    Settings: label 420 + 24 + panel 712 = 1156. */
 
 :root {
@@ -288,13 +287,6 @@ main {
   100% {
     transform: translateX(320%);
   }
-}
-
-.split {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-  gap: var(--gap);
-  align-items: start;
 }
 
 .pane h2,
@@ -607,16 +599,6 @@ select.input {
   background: var(--border);
 }
 
-.runtime {
-  display: grid;
-  gap: 8px;
-  margin-bottom: 16px;
-}
-
-.back {
-  display: none;
-}
-
 @media (max-width: 1100px) {
   .app {
     grid-template-columns: minmax(0, 1fr);
@@ -671,7 +653,6 @@ select.input {
 }
 
 @media (max-width: 800px) {
-  .split,
   .pair,
   .settings-row {
     grid-template-columns: minmax(0, 1fr);
@@ -687,18 +668,6 @@ select.input {
     display: inline-flex;
   }
 
-  .split.picked .list-pane {
-    display: none;
-  }
-
-  .split:not(.picked) .detail-pane {
-    display: none;
-  }
-
-  .back {
-    display: inline-flex;
-    margin-bottom: 12px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
