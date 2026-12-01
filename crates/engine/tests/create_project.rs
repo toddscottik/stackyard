@@ -58,16 +58,12 @@ async fn reviewed_source_and_scope_register_once_over_ipc() {
         })
         .unwrap();
     let owned = data.clone();
-    let engine = Engine {
+    let mut engine = Engine {
         root,
         data,
         thread: Some(std::thread::spawn(move || stackyard_engine::serve(&owned))),
     };
-    let deadline = Instant::now() + Duration::from_secs(8);
-    while roundtrip(&engine.data, Command::Status).await.is_err() {
-        assert!(Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(30)).await;
-    }
+    wait_for_engine(&engine.data).await;
     let request = CreateRequest {
         parent: parent.display().to_string(),
         name: "starter".into(),
@@ -89,7 +85,7 @@ async fn reviewed_source_and_scope_register_once_over_ipc() {
     assert!(!target.exists());
     assert!(store.get_project("starter").unwrap().is_none());
 
-    apply(&engine.data, (*plan).clone()).await;
+    let finished_id = apply(&engine.data, (*plan).clone()).await;
     assert!(target.join("app.py").is_file());
     assert_eq!(
         store
@@ -100,13 +96,51 @@ async fn reviewed_source_and_scope_register_once_over_ipc() {
     );
     assert!(store.get_selection("default", "python").unwrap().is_none());
     let original = fs::read(target.join("app.py")).unwrap();
+    roundtrip(&engine.data, Command::Stop).await.unwrap();
+    engine.thread.take().unwrap().join().unwrap().unwrap();
+
+    let owned = engine.data.clone();
+    engine.thread = Some(std::thread::spawn(move || stackyard_engine::serve(&owned)));
+    wait_for_engine(&engine.data).await;
+    let missing = roundtrip(
+        &engine.data,
+        Command::DepStatus {
+            operation_id: finished_id.clone(),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(missing
+        .to_string()
+        .contains(&format!("task {finished_id} was not found")));
+    let Outcome::Project { project } = roundtrip(
+        &engine.data,
+        Command::ProjectStatus {
+            project_id: "starter".into(),
+        },
+    )
+    .await
+    .unwrap() else {
+        panic!("expected the registered project after the engine restart");
+    };
+    assert_eq!(Path::new(&project.root), target);
+    assert_eq!(fs::read(target.join("app.py")).unwrap(), original);
+
     apply(&engine.data, (*plan).clone()).await;
     assert_eq!(store.list_projects().unwrap().len(), 1);
     assert_eq!(original, fs::read(target.join("app.py")).unwrap());
     drop(store);
 }
 
-async fn apply(data: &Path, plan: stackyard_core::create::CreatePlan) {
+async fn wait_for_engine(data: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while roundtrip(data, Command::Status).await.is_err() {
+        assert!(Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+}
+
+async fn apply(data: &Path, plan: stackyard_core::create::CreatePlan) -> String {
     let Outcome::Task { id, .. } = roundtrip(data, Command::ApplyCreate { plan })
         .await
         .unwrap()
@@ -127,7 +161,7 @@ async fn apply(data: &Path, plan: stackyard_core::create::CreatePlan) {
         };
         if state != "running" {
             assert_eq!(state, "succeeded", "{message}");
-            return;
+            return id;
         }
         assert!(Instant::now() < deadline);
         tokio::time::sleep(Duration::from_millis(25)).await;

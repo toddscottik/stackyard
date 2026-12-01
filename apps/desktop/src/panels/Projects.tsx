@@ -44,6 +44,7 @@ function lifecycleActions(project: Project) {
 
 type WorkspaceProps = {
   project: Project;
+  engineId: number | null;
   packages: Installed[];
   packagesReady: boolean;
   front: Front | null;
@@ -196,7 +197,7 @@ host = "site.localhost"`;
 const tabs = ["Overview", "Dependencies", "Stack", "Databases", "Logs", "Site", "Configuration"] as const;
 type Tab = typeof tabs[number];
 
-function Workspace({ project, heading, packages, packagesReady, front, frontError, refreshFront, enabled, visible, onFront, onProject, refreshProjects,
+function Workspace({ project, heading, engineId, packages, packagesReady, front, frontError, refreshFront, enabled, visible, onFront, onProject, refreshProjects,
   activity, onActivity, lifecycle, onLifecycle, onForget, databases, databaseError, databaseLoading, onDatabases, onDatabaseRefresh,
   onManageDatabaseInstances, onManageComponents, onWebSettings }: WorkspaceProps & {
   heading: Ref<HTMLHeadingElement>;
@@ -206,6 +207,7 @@ function Workspace({ project, heading, packages, packagesReady, front, frontErro
 }) {
   const tabKey = `project-tab.${project.id}`;
   const [requestedTab, setTab] = useState<Tab>(() => tabs.find((item) => item === recalled(tabKey)) ?? "Overview");
+  const [configurationOpened, setConfigurationOpened] = useState(requestedTab === "Configuration");
   const hasPhp = project.scopes.some((scope) => scope.runtime === "php");
   const visibleTabs = hasPhp ? tabs : tabs.filter((item) => item !== "Stack");
   const tab = requestedTab === "Stack" && !hasPhp ? "Overview" : requestedTab;
@@ -214,6 +216,7 @@ function Workspace({ project, heading, packages, packagesReady, front, frontErro
   const missingRuntime = lifecycle?.error.includes("runtime_missing");
   function select(next: Tab) {
     setTab(next);
+    if (next === "Configuration") setConfigurationOpened(true);
     remember(tabKey, next);
     tabRefs.current[next]?.focus();
   }
@@ -289,7 +292,7 @@ function Workspace({ project, heading, packages, packagesReady, front, frontErro
           {tab === item && item === "Site" ? <ProjectSite projectId={project.id} services={project.services}
             front={front} frontError={frontError} refreshFront={refreshFront} enabled={enabled && visible}
             onFront={onFront} onWebSettings={onWebSettings} /> : null}
-          {tab === item && item === "Configuration" ? <ProjectConfiguration project={project} enabled={enabled}
+          {item === "Configuration" && configurationOpened ? <ProjectConfiguration project={project} engineId={engineId} enabled={enabled}
             published={front?.sites.some((site) => site.projectId === project.id) ?? false}
             operationActive={activity.dependencyBusy(project.id) || activity.databaseTransferPending(project.id)
               || activity.databaseTransferEntry(project.id)?.state === "running"}
@@ -409,14 +412,14 @@ function Dependencies({ project, packages, packagesReady, enabled, onProject, ac
   const running = task?.state === "running";
   const needsFullOutput = task && !running && task.message.startsWith("…") && task.output === undefined;
   const recoveringFrom = overview.error ? undefined : overview.value?.recovery_lockfile;
-  const actionDisabled = !enabled || busy || !overview.value || !!overview.error || states.dependency?.pending;
+  const actionDisabled = !activity.ready || !enabled || busy || !overview.value || !!overview.error || states.dependency?.pending;
   useEffect(() => {
     if (enabled && task && needsFullOutput && !task.loadingOutput && !task.error) {
       void activity.loadOutput(task.id);
     }
   }, [activity, enabled, needsFullOutput, task]);
   useEffect(() => {
-    if (task?.state === "succeeded" && !task.label.startsWith("deps list ")) overview.refresh();
+    if (task && task.state !== "running" && !task.label.startsWith("deps list ")) overview.refresh();
   }, [task?.id, task?.state, task?.label, overview.refresh]);
   const actions = [
     ["install", "Install dependencies"], ["add", "Add package"], ["remove", "Remove package"],

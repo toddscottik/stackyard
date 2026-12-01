@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, errorText, withNativeFocus, type ConfigDiagnostic, type ConfigDraft, type ConfigForm, type ConfigInspection, type ConfigReview, type Project } from "../api";
 import { ConfirmAction } from "../ConfirmAction";
 
-type Props = { project: Project; enabled: boolean; published: boolean; operationActive: boolean;
+type Props = { project: Project; engineId: number | null; enabled: boolean; published: boolean; operationActive: boolean;
   onSite: () => void; onActivity: () => void;
   onProject: (project: Project) => void; onForget: () => void };
 
@@ -87,11 +87,15 @@ export function ProjectImport({ enabled, onImport }: { enabled: boolean; onImpor
   </section>;
 }
 
-export function ProjectConfiguration({ project, enabled, published, operationActive, onSite, onActivity, onProject, onForget }: Props) {
+export function ProjectConfiguration({ project, engineId, enabled, published, operationActive, onSite, onActivity, onProject, onForget }: Props) {
   const [inspection, setInspection] = useState<ConfigInspection | null>(null);
   const [form, setForm] = useState<ConfigForm | null>(null);
   const [review, setReview] = useState<ConfigReview | null>(null);
   const [busy, setBusy] = useState(""); const [error, setError] = useState(""); const [confirm, setConfirm] = useState(false);
+  const [mustReload, setMustReload] = useState(false);
+  const [saveUnconfirmed, setSaveUnconfirmed] = useState(false);
+  const submitted = useRef<{ revision: string; form: ConfigForm } | null>(null);
+  const saving = useRef(false);
   const sequence = useRef(0);
   const active = project.services.some(s => ["starting", "stopping", "running", "orphaned"].includes(s.state) || s.pid !== null);
   const canChange = !active && !published && !operationActive;
@@ -105,43 +109,89 @@ export function ProjectConfiguration({ project, enabled, published, operationAct
       if (current !== sequence.current) return;
       onProject(fresh);
       const inspected = await api.inspectConfig(project.root);
-      if (current === sequence.current) { setInspection(inspected); setForm(inspected.form); }
+      if (current === sequence.current) {
+        setInspection(inspected); setForm(inspected.form); setMustReload(false);
+        submitted.current = null; setSaveUnconfirmed(false);
+      }
     }
     catch (err) { if (current === sequence.current) setError("Could not reload " + project.name + ". " + errorText(err)); }
     finally { if (current === sequence.current) setBusy(""); }
   }
+  function reconcile(inspected: ConfigInspection) {
+    const attempt = submitted.current;
+    if (attempt) {
+      submitted.current = null;
+      setSaveUnconfirmed(false);
+      if (inspected.revision === attempt.revision) {
+        setError("The manifest is unchanged. Review the edits again before saving.");
+      } else if (JSON.stringify(inspected.form) === JSON.stringify(attempt.form)) {
+        setInspection(inspected); setForm(inspected.form); setMustReload(true);
+        setError("The reviewed changes are on disk. Reload configuration to sync the project registration.");
+        return;
+      }
+    }
+    if (inspection && inspected.revision !== inspection.revision && dirty) {
+      setMustReload(true);
+      setError("The manifest changed on disk. Reload configuration before applying edits.");
+      return;
+    }
+    setInspection(inspected);
+    if (!dirty) setForm(inspected.form);
+    if (inspected.form && inspected.form.name !== project.name) {
+      setMustReload(true);
+      setError("The project name on disk differs from its registration. Reload configuration to sync them.");
+    }
+  }
   async function inspectOnly() {
-    if (!enabled) return;
-    const current = ++sequence.current; setBusy("inspect"); setError("");
-    try { const inspected = await api.inspectConfig(project.root); if (current === sequence.current) { setInspection(inspected); setForm(inspected.form); } }
+    if (!enabled || saving.current) return;
+    const current = ++sequence.current; setBusy("inspect"); setError(""); setReview(null);
+    try {
+      const inspected = await api.inspectConfig(project.root);
+      if (current === sequence.current) reconcile(inspected);
+    }
     catch (err) { if (current === sequence.current) setError("Could not read the project manifest. " + errorText(err)); }
     finally { if (current === sequence.current) setBusy(""); }
   }
-  useEffect(() => { void inspectOnly(); return () => { sequence.current++; }; }, [project.id, enabled]);
+  useEffect(() => () => { sequence.current++; }, []);
+  useEffect(() => { void inspectOnly(); }, [project.id, engineId, enabled]);
   async function preview() {
-    if (!inspection || !form || !enabled) return;
+    if (!inspection || !form || !enabled || mustReload || saveUnconfirmed) return;
     const current = ++sequence.current; setBusy("preview"); setReview(null); setError("");
     try { const result = await api.previewConfig({ root: inspection.root, revision: inspection.revision, form }); if (current === sequence.current) setReview(result); }
     catch (err) { if (current === sequence.current) setError("Could not preview configuration changes. " + errorText(err)); }
     finally { if (current === sequence.current) setBusy(""); }
   }
   async function save() {
-    if (!inspection || !form || !review || !enabled || !canChange) return;
-    const current = ++sequence.current; setBusy("save"); setError("");
+    if (!inspection || !form || !review || !enabled || !canChange || mustReload || saveUnconfirmed || saving.current) return;
+    const current = ++sequence.current;
+    setBusy("save"); setError("");
+    saving.current = true;
+    submitted.current = { revision: inspection.revision, form };
+    setSaveUnconfirmed(true);
     let applied = false;
     try {
       const result = await api.applyConfig({ root: inspection.root, revision: inspection.revision, form }, review.fingerprint);
       if (current !== sequence.current) return;
       applied = true;
+      submitted.current = null;
+      setSaveUnconfirmed(false);
       onProject(result); setReview(null);
       const refreshed = await api.inspectConfig(project.root);
       if (current === sequence.current) { setInspection(refreshed); setForm(refreshed.form); }
     }
-    catch (err) { if (current === sequence.current) {
+    catch (err) {
+      if (current !== sequence.current) return;
       setReview(null);
-      setError((applied ? "Configuration saved. Reload to read the new manifest. " : "Could not save the configuration. ") + errorText(err));
-    } }
-    finally { if (current === sequence.current) setBusy(""); }
+      if (applied) {
+        setMustReload(true);
+        setError("Configuration saved. Reload to read the new manifest. " + errorText(err));
+      } else {
+        setError("Could not confirm the save. Check the manifest before trying again. " + errorText(err));
+      }
+    } finally {
+      saving.current = false;
+      if (current === sequence.current) setBusy("");
+    }
   }
   async function forget() {
     if (!canChange || !confirm || !enabled) return;
@@ -167,17 +217,21 @@ export function ProjectConfiguration({ project, enabled, published, operationAct
     {active && <p className="hint">Stop all services for {project.name} before saving, reloading, or forgetting its configuration.</p>}
     {published && <p className="hint">Unpublish this project’s route in <button type="button" className="btn ghost" onClick={onSite}>Site</button> before changing its registration.</p>}
     {operationActive && <p className="hint">Wait for this project’s tasks to finish in <button type="button" className="btn ghost" onClick={onActivity}>Activity</button>.</p>}
+    {(mustReload || saveUnconfirmed) && error && <div className="notice" role="alert">
+      <span>{error}</span>
+      {saveUnconfirmed && <button type="button" className="btn" disabled={!enabled || busy !== ""} onClick={() => void inspectOnly()}>Check saved manifest</button>}
+    </div>}
     {inspection && <Diagnostics items={inspection.diagnostics} />}
     {inspection?.form && form ? <><Evidence items={inspection.evidence} />
-      <fieldset disabled={busy !== ""} className="config-controls"><ConfigEditor form={form} registered original={inspection.form} onChange={next => { setForm(next); invalidate(); }} /></fieldset>
-      <button type="button" className="btn primary" disabled={!enabled || busy !== ""} onClick={() => void preview()}>Preview changes</button>
+      <fieldset disabled={busy !== "" || mustReload || saveUnconfirmed} className="config-controls"><ConfigEditor form={form} registered original={inspection.form} onChange={next => { setForm(next); invalidate(); }} /></fieldset>
+      <button type="button" className="btn primary" disabled={!enabled || busy !== "" || mustReload || saveUnconfirmed} onClick={() => void preview()}>Preview changes</button>
       {review && <Review review={review} enabled={enabled && canChange} saving={busy === "save"} onSave={save} label="Save configuration" />}
     </> : inspection && <p className="hint">Open the manifest folder in your editor to repair or change this configuration, then reload it.</p>}
     {busy && <p role="status" className="hint">{{
       inspect: "Reading the project manifest…", reload: "Reloading configuration…", preview: "Preparing a preview…",
       save: "Saving configuration…", forget: "Forgetting project…", editor: "Opening the project editor…",
     }[busy]}</p>}
-    {error && <p role="alert" className="action-error">{error}</p>}
+    {error && !mustReload && !saveUnconfirmed && <p role="alert" className="action-error">{error}</p>}
     <div className="config-danger"><h4>Forget project</h4><p className="hint">Detaches this project from Stackyard. Source files, secrets, and database data remain on disk.</p>
       {!confirm ? <button type="button" className="btn danger" disabled={!enabled || busy !== "" || !canChange} onClick={() => setConfirm(true)}>Forget project…</button> :
         <div className="row"><span role="alert">Forget {project.name}? Files and database data will be preserved.</span>

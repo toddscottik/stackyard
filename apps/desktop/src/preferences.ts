@@ -13,3 +13,11 @@ export function recalled(key: string): string | null {
     return null;
   }
 }
+
+export function forgetPreference(key: string) {
+  try {
+    localStorage.removeItem(`stackyard.${key}`);
+  } catch {
+    // Preferences are optional.
+  }
+}

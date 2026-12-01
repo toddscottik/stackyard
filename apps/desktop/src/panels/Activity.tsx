@@ -78,6 +78,11 @@ function dependencyProject(entry: Entry): string | undefined {
   return entry.kind === "task" ? /^deps \S+ ([^/ ]+)/.exec(entry.label)?.[1] : undefined;
 }
 
+function sameOperation(request: Entry, candidate: Entry) {
+  if (request.request?.kind === "install") return request.request.item.id === candidate.operation?.catalogId;
+  return request.label === candidate.label;
+}
+
 function mergeEntry(previous: Entry | undefined, incoming: Entry): Entry {
   if (previous && incoming.state === "running" && previous.state !== "running") {
     return { ...previous, request: incoming.request ?? previous.request };
@@ -108,6 +113,9 @@ export function useActivity({ enabled, engineId, onInstalled }: {
   const installPromises = useRef(new Map<string, Promise<void>>());
   const installWaiters = useRef(new Map<string, InstallWaiter>());
   const [loading, setLoading] = useState(false);
+  const [syncedEngine, setSyncedEngine] = useState<number | null>(null);
+  const submissionRevision = useRef(0);
+  const ready = enabled && engineId !== null && syncedEngine === engineId;
   const [error, setError] = useState("");
   const refresh = useRef(() => {});
   const polling = useRef<Promise<void> | null>(null);
@@ -137,8 +145,7 @@ export function useActivity({ enabled, engineId, onInstalled }: {
     }
     if (bounded.some((entry) => {
       const before = previous.get(entry.id);
-      return entry.kind === "install" && entry.state === "succeeded" &&
-        (before ? before.state !== "succeeded" : entry.request !== undefined);
+      return entry.kind === "install" && entry.state === "succeeded" && before?.state !== "succeeded";
     })) {
       installed.current();
     }
@@ -157,6 +164,7 @@ export function useActivity({ enabled, engineId, onInstalled }: {
 
   useEffect(() => {
     if (!enabled) {
+      setSyncedEngine(null);
       setLoading(false);
       return;
     }
@@ -166,12 +174,16 @@ export function useActivity({ enabled, engineId, onInstalled }: {
     setLoading(true);
 
     async function readActivity() {
+      const revision = submissionRevision.current;
       const tracked = ledger.current.filter((entry) => entry.state === "running");
       try {
         const incoming = new Map<string, Entry>();
         let refreshError = "";
+        let readSnapshot = false;
+        let installedPackages: Awaited<ReturnType<typeof api.packages>> | undefined;
         try {
           const result = await api.activity();
+          readSnapshot = true;
           for (const operation of result.operations) {
             incoming.set(operation.id, operationEntry(operation, engineId));
           }
@@ -196,6 +208,22 @@ export function useActivity({ enabled, engineId, onInstalled }: {
               continue;
             }
             const restarted = engineId !== entry.engineId;
+            const operation = entry.operation;
+            if (operation) {
+              try {
+                installedPackages ??= await api.packages();
+                if (!active) return;
+                if (installedPackages.some((pkg) => pkg.id === operation.catalogId && pkg.source === "managed")) {
+                  const message = "The package is installed. The original download result is unavailable.";
+                  incoming.set(entry.id, operationEntry({ ...operation, state: "succeeded", bytes: 0, total: 0, message }, engineId));
+                  continue;
+                }
+              } catch (packageError) {
+                refreshError ||= errorText(packageError);
+                if (!active) return;
+                continue;
+              }
+            }
             incoming.set(entry.id, {
               ...entry,
               state: restarted ? "interrupted" : "unavailable",
@@ -217,8 +245,11 @@ export function useActivity({ enabled, engineId, onInstalled }: {
           }
           return mergeEntry(entry, latest);
         });
-        commitRef.current([...incoming.values(), ...updated]);
+        const observed = [...incoming.values(), ...updated];
+        commitRef.current(observed.filter((entry) => entry.state !== "request failed" ||
+          !observed.some((candidate) => candidate.state === "running" && sameOperation(entry, candidate))));
         setError(refreshError);
+        setSyncedEngine(readSnapshot && revision === submissionRevision.current ? engineId : null);
       } catch (err) {
         if (active) setError(errorText(err));
       }
@@ -266,7 +297,8 @@ export function useActivity({ enabled, engineId, onInstalled }: {
 
   async function start(request: Request) {
     const key = requestKey(request);
-    if (!enabled || submitting.current.has(key) || isRunning(request)) return;
+    if (!ready) throw new Error("Refresh Activity before submitting another operation.");
+    if (submitting.current.has(key) || isRunning(request)) return;
     submitting.current.add(key);
     setPending(new Set(submitting.current));
 
@@ -293,13 +325,18 @@ export function useActivity({ enabled, engineId, onInstalled }: {
       upsert({ ...result, request }, failureId);
       return result;
     } catch (err) {
+      // A lost reply can leave work running. Only a snapshot requested after this
+      // failure can unlock the originating action or resume its task.
+      submissionRevision.current++;
+      setSyncedEngine(null);
+      refresh.current();
       const label = request.kind === "install"
         ? request.item.id
         : request.kind === "create"
           ? `create project ${request.plan.request.name}`
           : request.kind === "transfer"
             ? `Database ${request.transfer.kind.endsWith("backup") ? "backup" : "restore"} · ${request.projectId}`
-            : `deps ${request.input.action} ${request.input.projectId}`;
+            : `deps ${request.input.action} ${request.input.projectId}${request.input.scopeId ? "/" + request.input.scopeId : ""}`;
       upsert({ id: failureId, kind: request.kind === "install" ? "install" : "task", engineId, label, request, state: "request failed", message: errorText(err) });
       throw err;
     } finally {
@@ -359,12 +396,18 @@ export function useActivity({ enabled, engineId, onInstalled }: {
   return {
     entries,
     enabled,
+    ready,
     loading,
     error,
     refresh: () => refresh.current(),
     startInstall,
     startPhpExtension: (projectId: string, scopeId: string, item: CatalogItem) =>
       startInstall(item, { projectId, scopeId }),
+    recoverTask: async (id: string): Promise<Task> => {
+      const task = await api.task(id);
+      upsert(taskEntry(task, engineId));
+      return task;
+    },
     startCreate: async (plan: CreatePlan): Promise<Task> => {
       const entry = await start({ kind: "create", plan });
       if (!entry) throw new Error("Connect to the engine or wait for the current creation operation.");
@@ -393,15 +436,18 @@ export function useActivity({ enabled, engineId, onInstalled }: {
       entries.find((entry) => transferProject(entry) === projectId),
     cancel,
     loadOutput,
-    retry: async (request: Request) => {
+    retryInstall: async (request: Extract<Request, { kind: "install" }>) => {
       try {
-        if (request.kind === "install") await startInstall(request.item, request.phpScope);
-        else await start(request);
+        if (!request.phpScope && (await api.packages()).some((pkg) => pkg.id === request.item.id && pkg.source === "managed")) {
+          installed.current();
+          return;
+        }
+        await startInstall(request.item, request.phpScope);
       } catch {
         // The request or terminal error is already visible in the activity history.
       }
     },
-    retrying: (request: Request) => pending.has(requestKey(request)) || isRunning(request),
+    retrying: (request: Request) => !ready || pending.has(requestKey(request)) || isRunning(request),
   };
 }
 
@@ -425,7 +471,9 @@ export function Activity({ controller, onComponents }: { controller: ActivityCon
       {sorted.map((entry) => {
         const running = entry.state === "running";
         const operation = entry.operation;
-        const retry = !running && entry.state !== "succeeded" && entry.request?.kind !== "transfer" ? entry.request : undefined;
+        // Only installations can be retried here without re-reviewing project files.
+        const retry = !running && entry.state !== "succeeded" && entry.request?.kind === "install" ? entry.request : undefined;
+        const uncertainTask = entry.kind === "task" && ["interrupted", "unavailable", "request failed"].includes(entry.state);
         return (
           <article key={entry.id} className="block">
             <h3>{entry.label}</h3>
@@ -442,13 +490,14 @@ export function Activity({ controller, onComponents }: { controller: ActivityCon
             )}
             {(entry.output ?? entry.message) && <pre className="output">{entry.output ?? entry.message}</pre>}
             {entry.error && <p role="alert">{entry.error}</p>}
+            {uncertainTask && <p className="hint">Check the project and its files before trying this action again. Work may have already been applied.</p>}
             {running && (
               <button className="btn" aria-label={`Cancel ${entry.label}`} disabled={!enabled || entry.cancelling}
                 onClick={() => void controller.cancel(entry.id)}>{entry.cancelling ? "Cancelling…" : "Cancel"}</button>
             )}
             {retry && (
               <button className="btn" aria-label={`Retry ${entry.label}`} disabled={!enabled || controller.retrying(retry)}
-                onClick={() => void controller.retry(retry)}>Retry</button>
+                onClick={() => void controller.retryInstall(retry)}>Retry</button>
             )}
             {!running && entry.message.startsWith("…") && entry.output === undefined && (
               <button className="btn" disabled={!enabled || entry.loadingOutput} onClick={() => void controller.loadOutput(entry.id)}>

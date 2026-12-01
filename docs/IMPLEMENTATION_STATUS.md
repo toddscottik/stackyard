@@ -34,7 +34,7 @@ Updated 1 December 2026 after Stage 15.1 implementation and macOS verification.
 | 13: Unify components, dependencies and PHP extensions | Implemented through 13.4. Windows 13.1–13.3 desktop checks passed. Stage 13.4 browser workflows and native Mac Memcached CLI/engine checks passed. | Open 13.4 in the native desktop on Windows and macOS. Mac PHP, extension and managed Memcached catalog checks are pending. |
 | 14: Complete project database workflows | Implemented through 14.4. Native macOS PostgreSQL and SQLite checks include fresh-target restore and preservation of current data. | Stage 15.1 project Site workflow. Native MySQL and integrated desktop acceptance remain open. |
 | 15: Complete sites, HTTPS and desktop settings | Implemented through 15.4. Native macOS verified routing, scoped runtime environments, reviewed package cleanup and redacted report saves. | Native PHP, Windows and OS/browser trust remain open. |
-| 16: Desktop usability and failure recovery | Implemented through 16.3. Chrome verified bundled fonts without external requests. The macOS engine relaunched and started an installed project with network access limited to loopback and local IPC. | Stage 16.4 cross-feature operation recovery. Native webview, dialog and assistive-technology checks remain open. |
+| 16: Desktop usability and failure recovery | Implemented through 16.4. Chrome exercised activity, creation and configuration recovery across navigation, reconnect and relaunch. Native macOS verified creation recovery across an engine restart. | Stage 17.1 integrated acceptance matrix. Native webview, dialog and assistive-technology checks remain open. |
 | 17: Accept the integrated app on Windows and macOS | Not started | A release-candidate acceptance report for Windows 10 x64 and the M1 Pro running macOS 14.5 arm64. |
 | 18: public release | Deferred; depends on 17 | Signing/notarization, distribution, updater, clean-machine release checks and license decisions |
 
@@ -313,3 +313,7 @@ The 1024×700 desktop minimum has a keyboard-accessible section menu. Tab groups
 ## Stage 16.3 coordinator handoff — 1 December 2026
 
 Stackyard bundles IBM Plex Sans and Mono with their license and explains which package actions may need network access. Chrome loaded both families locally. A relaunched macOS engine started a disposable Node project and served a response from an installed dependency under a loopback-only network profile. Stage 16.4 covers recovery across navigation, reconnect and relaunch. [Stage 16.3 evidence](evidence/S16-OFFLINE.md)
+
+## Stage 16.4 coordinator handoff — 1 December 2026
+
+Activity waits for an engine snapshot before accepting new work after reconnect or a lost reply. The wizard resumes a reviewed creation from the task board and the registered project path. Configuration retains edits during tab switches and checks the manifest before allowing another save after an unconfirmed reply. Stage 17.1 builds the integrated acceptance matrix. [Stage 16.4 evidence](evidence/S16-RECOVERY.md)

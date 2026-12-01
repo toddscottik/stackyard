@@ -23,7 +23,7 @@ All workers may read existing documentation. Runtime caches and test data belong
 
 ## Remaining work — 1 December 2026
 
-Stage 16.3 is implemented. Stage 16.4 exercises operation recovery across navigation, reconnect and relaunch. Native Windows, PHP execution on macOS, OS/browser trust and integrated desktop checks remain open. See [the development plan](DEVELOPMENT_PLAN.md).
+Stage 16 is implemented. Stage 17.1 begins the Windows and macOS integrated acceptance matrix. Native Windows, PHP execution on macOS, OS/browser trust and integrated desktop checks remain open. See [the development plan](DEVELOPMENT_PLAN.md).
 
 | ID | Status / owner | Bounded scope | Dependency |
 | --- | --- | --- | --- |
@@ -35,8 +35,8 @@ Stage 16.3 is implemented. Stage 16.4 exercises operation recovery across naviga
 | S13-COMPONENTS | Implemented / coordinator, target checks pending | 13.1–13.3 verified on Windows. Stage 13.4 update workflows and Memcached controls passed browser checks. Native Mac cache lifecycle and endpoint checks passed with an explicit test binary. | [Components](evidence/S13-COMPONENTS.md), [dependency recovery](evidence/S13-DEPENDENCY-RECOVERY.md), [PHP Stack](evidence/S13-PHP-STACK.md), and [update workflows](evidence/S13-UPDATE-WORKFLOWS.md). |
 | S14-DATABASES | Implemented / coordinator; target checks pending | Stage 14.4 restores managed database archives or SQLite copies into fresh targets. | [Instance workflows](evidence/S14-DATABASES.md), [credential mappings](evidence/S14-DATABASE-MAPPINGS.md), [reviewed `.env` export](evidence/S14-DOTENV.md) and [backup and restore](evidence/S14-BACKUP.md). Native MySQL and integrated desktop checks remain open. |
 | S15-WEB | Implemented / coordinator, target checks pending | Site configuration, Web settings, scoped project actions, data maintenance and About implemented through Stage 15.4. | [Site](evidence/S15-SITE.md), [Web](evidence/S15-WEB.md), [project actions](evidence/S15-ACTIONS.md) and [settings](evidence/S15-SETTINGS.md). Native PHP, Windows and OS/browser trust remain open. |
-| S16-USABILITY | In progress / coordinator | Desktop usability implemented through 16.3. Stage 16.4 verifies cross-feature operation recovery. | [Recovery states](evidence/S16-STATES.md), [keyboard and native controls](evidence/S16-KEYBOARD.md), and [offline startup and rendering](evidence/S16-OFFLINE.md). Cross-target acceptance stays tracked. |
-| S17-ACCEPTANCE | Waiting / unassigned | Accept the integrated app on Windows and macOS; execute tasks 17.1–17.4 and its acceptance checks | Stages 8A and 9–16; approved artifacts for every advertised target capability. |
+| S16-USABILITY | Implemented / coordinator, target checks pending | Tasks 16.1–16.4. Desktop recovery states, keyboard traversal, offline rendering and operation recovery. | [Recovery states](evidence/S16-STATES.md), [keyboard and native controls](evidence/S16-KEYBOARD.md), [offline startup and rendering](evidence/S16-OFFLINE.md), and [operation recovery](evidence/S16-RECOVERY.md). |
+| S17-ACCEPTANCE | Ready / coordinator | Begin with the Stage 17.1 acceptance matrix, then exercise the integrated app on Windows and macOS. | Stages 8A and 9–16; approved artifacts for every advertised target capability. |
 | S18-PUBLIC | Deferred / unassigned | Signing, notarization, verified distribution/updater and clean-machine release tests | Stage 17 and distribution/license decisions |
 
 A stage is a sequence of small assignments, not one instruction to implement everything concurrently. Before dispatch, choose one numbered task and assign exact writable paths, inputs, output examples, checks, evidence and a handoff under AGENT_WORKFLOW.md. Coordinator owns schema/protocol/lockfiles/status; no workers are assigned here.

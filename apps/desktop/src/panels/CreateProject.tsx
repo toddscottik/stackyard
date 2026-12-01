@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText, type CatalogItem, type Installed, type Project, type CreatePlan, type CreateRequest, type ComponentChoice } from "../api";
+import { forgetPreference, recalled, remember } from "../preferences";
 import { useResource } from "../useResource";
 import type { ActivityController } from "./Activity";
 import "./create-project.css";
 
 type Props = {
+  dataDir?: string;
   enabled: boolean;
   packages: Installed[];
   catalog: CatalogItem[];
@@ -17,6 +19,25 @@ type Props = {
 };
 
 type Step = "details" | "runtime" | "review" | "progress" | "ready";
+type TaskKind = "generate" | "install";
+type CreationAttempt = { plan: CreatePlan; kind: TaskKind; id: string };
+
+function readAttempt(key: string): CreationAttempt | null {
+  const saved = recalled(key);
+  if (!saved) return null;
+  try {
+    const attempt = JSON.parse(saved) as CreationAttempt | null;
+    const plan = attempt?.plan;
+    if (attempt && typeof plan?.request?.name === "string" && typeof plan.target === "string" && typeof plan.fingerprint === "string"
+      && Array.isArray(plan.files) && Array.isArray(plan.downloads) && Array.isArray(plan.notes)
+      && (attempt.kind === "generate" || attempt.kind === "install") && typeof attempt.id === "string") {
+      return attempt;
+    }
+  } catch {
+    // A damaged or older preference cannot resume an operation.
+  }
+  return null;
+}
 
 const supportedRuntime = (runtime: string) => runtime.toLowerCase().includes("node") ? "node" : runtime.toLowerCase();
 const slugPattern = /^[a-z][a-z0-9-]{0,47}$/;
@@ -27,26 +48,33 @@ function validProjectName(value: string) {
   return slugPattern.test(name) && !reserved;
 }
 
-export function CreateProject({ enabled, packages, catalog, inventoryReady, activity, onGenerated, onPackagesChanged, onOpenProject, onActivity }: Props) {
+export function CreateProject({ dataDir, enabled, packages, catalog, inventoryReady, activity, onGenerated, onPackagesChanged, onOpenProject, onActivity }: Props) {
   const starterCatalog = useResource(api.recipes, { enabled });
   const recipes = starterCatalog.error ? [] : starterCatalog.value ?? [];
-  const [recipeId, setRecipeId] = useState("");
-  const [parent, setParent] = useState("");
-  const [name, setName] = useState("");
-  const [manager, setManager] = useState("");
-  const [runtimeChoice, setRuntimeChoice] = useState("");
+  const attemptKey = dataDir ? `create-attempt-v1.${dataDir}` : "";
+  const [restored] = useState(() => attemptKey ? readAttempt(attemptKey) : null);
+  const request = restored?.plan.request;
+  const [recipeId, setRecipeId] = useState(request?.recipe ?? "");
+  const [parent, setParent] = useState(request?.parent ?? "");
+  const [name, setName] = useState(request?.name ?? "");
+  const [manager, setManager] = useState(request?.manager ?? "");
+  const [runtimeChoice, setRuntimeChoice] = useState(request?.runtime?.kind === "catalog" ? `catalog:${request.runtime.id}` : request?.runtime?.id ?? "");
   const [toolChoice, setToolChoice] = useState("");
   const [existingPath, setExistingPath] = useState("");
-  const [plan, setPlan] = useState<CreatePlan | null>(null);
-  const [step, setStep] = useState<Step>("details");
+  const [plan, setPlan] = useState<CreatePlan | null>(restored?.plan ?? null);
+  const [step, setStep] = useState<Step>(restored ? "progress" : "details");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [created, setCreated] = useState<Project | null>(null);
   const [dependenciesInstalled, setDependenciesInstalled] = useState(false);
-  const [taskId, setTaskId] = useState("");
-  const [taskKind, setTaskKind] = useState<"generate" | "install" | "" >("");
+  const [generationConfirmed, setGenerationConfirmed] = useState(false);
+  const [taskId, setTaskId] = useState(restored?.id ?? "");
+  const [taskKind, setTaskKind] = useState<TaskKind | "">(restored?.kind ?? "");
+  const [recovering, setRecovering] = useState(Boolean(restored));
+  const [mayRetryGeneration, setMayRetryGeneration] = useState(false);
   const handled = useRef("");
+  const checking = useRef(false);
   const selectedRecipe = recipes.find((item) => item.id === recipeId);
   const recipeManagers = [...new Set(recipes.filter((item) => item.id === recipeId).flatMap((item) => item.managers))];
   const selectedVariant = recipes.find((item) => item.id === recipeId && item.managers.includes(manager)) ?? selectedRecipe;
@@ -68,7 +96,7 @@ export function CreateProject({ enabled, packages, catalog, inventoryReady, acti
   ].join(" · ") : "";
   const running = taskId ? activity.entries.find((entry) => entry.id === taskId) : undefined;
   const busyTask = running?.state === "running";
-  const draftLocked = Boolean(busy) || busyTask;
+  const draftLocked = Boolean(busy) || busyTask || recovering;
   const managerOptions = [
     ...packages.filter((item) => item.name === "pnpm" && item.version.replace(/^v/, "") === "12.16.1")
       .map((item) => ({ key: `installed:${item.id}`, choice: { kind: "installed", id: item.id } as const, label: `Recorded · ${item.version} · ${item.source}` })),
@@ -84,23 +112,11 @@ export function CreateProject({ enabled, packages, catalog, inventoryReady, acti
   }, [starterCatalog.value]);
 
   useEffect(() => {
-    if (!running || running.state === "running" || handled.current === running.id) return;
-    handled.current = running.id;
-    setBusy("");
-    if (running.state !== "succeeded") {
-      setError(`${taskKind === "generate" ? "Generation" : "Dependency installation"} ${running.state}: ${running.message}`);
-      setStep("progress");
-      return;
+    if (!enabled || !activity.ready || busy || !plan || !taskKind) return;
+    if (recovering || (running && running.state !== "running" && handled.current !== running.id)) {
+      void recover(plan, taskKind);
     }
-    setError("");
-    if (taskKind === "generate" && plan) {
-      void showGenerated(plan.request.name);
-    } else if (taskKind === "install") {
-      setDependenciesInstalled(true);
-      setNotice("Dependencies are installed. Open the project to start its services.");
-      setStep("ready");
-    }
-  }, [running?.state, running?.message, running?.id, taskKind, plan, created, onGenerated, onPackagesChanged]);
+  }, [enabled, activity.ready, busy, recovering, running?.id, running?.state, plan, taskKind]);
 
   const tool: ComponentChoice | null = manager === "pnpm" ? selectedTool?.choice ?? null : null;
   const requests: CreateRequest | null = selectedRecipe && selectedManager && selectedRuntime && (manager !== "pnpm" || tool)
@@ -108,20 +124,69 @@ export function CreateProject({ enabled, packages, catalog, inventoryReady, acti
       runtime: { kind: runtimeChoice.startsWith("catalog:") ? "catalog" : "installed", id: runtimeValue }, tool }
     : null;
 
-  async function showGenerated(projectId: string) {
-    setBusy("opening");
-    setError("");
+  function recordAttempt(reviewed: CreatePlan, kind: TaskKind, id = "") {
+    if (attemptKey) remember(attemptKey, JSON.stringify({ plan: reviewed, kind, id }));
+    setTaskId(id);
+    setTaskKind(kind);
+  }
+
+  async function recover(reviewed: CreatePlan, kind: TaskKind) {
+    if (checking.current) return;
+    checking.current = true;
+    setRecovering(false);
+    setBusy("reconcile");
+    setMayRetryGeneration(false);
+    const projectId = reviewed.request.name;
+    let result = running;
     try {
-      const project = await api.project(projectId);
+      if (!result && taskId) {
+        try {
+          const task = await activity.recoverTask(taskId);
+          result = { ...task, kind: "task", engineId: null };
+        } catch (err) {
+          if (!errorText(err).includes(`task ${taskId} was not found`)) throw err;
+        }
+      }
+      if (!result && !taskId) {
+        result = activity.entries.find((entry) => entry.state === "running" && (kind === "generate"
+          ? entry.label === `create project ${projectId}`
+          : entry.label === `deps install ${projectId}` || entry.label.startsWith(`deps install ${projectId}/`)));
+      }
+      if (result?.state === "running") {
+        recordAttempt(reviewed, kind, result.id);
+        return;
+      }
+      if (result) handled.current = result.id;
+      let project;
+      try {
+        project = await api.project(projectId);
+      } catch (err) {
+        if (kind !== "generate" || !errorText(err).includes(`project ${projectId} was not found`)) throw err;
+        setMayRetryGeneration(true);
+        setError(`${result?.message ? result.message + " " : ""}No project is registered for this plan. Retrying checks the destination and can reuse verified downloads and generated files.`);
+        return;
+      }
+      if (project.root !== reviewed.target) {
+        setError("A project with this name is registered in a different folder. Edit the plan before trying again.");
+        return;
+      }
       onGenerated(project);
       onPackagesChanged();
       setCreated(project);
-      setDependenciesInstalled(false);
+      const generated = kind === "generate" && result?.state === "succeeded";
+      if (generated) setGenerationConfirmed(true);
+      const installed = kind === "install" && result?.state === "succeeded";
+      setDependenciesInstalled(installed);
+      setError(kind === "install" && !installed ? (`${result?.message || "The dependency task result is unavailable."} Check installed packages in the project before retrying.`) : "");
+      setNotice(installed ? "Dependencies are installed. Open the project to start its services."
+        : generated ? "Project source was generated. Install its dependencies to continue."
+        : "The project is registered at the reviewed destination.");
       setStep("ready");
-      setNotice("Project source was generated. Install its dependencies to continue.");
     } catch (err) {
-      setError(`The project was generated. Its status could not be loaded: ${errorText(err)}`);
+      if (result) handled.current = result.id;
+      setError(`Could not check the creation result: ${errorText(err)}`);
     } finally {
+      checking.current = false;
       setBusy("");
     }
   }
@@ -153,25 +218,42 @@ export function CreateProject({ enabled, packages, catalog, inventoryReady, acti
     finally { setBusy(""); }
   }
   async function generate() {
-    if (!plan || !enabled || busy || busyTask) return;
-    setBusy("generate"); setError("");
-    try { const task = await activity.startCreate(plan); setTaskId(task.id); setTaskKind("generate"); setStep("progress"); }
-    catch (err) { setError(`Could not start generation: ${errorText(err)}`); }
-    finally { setBusy(""); }
+    if (!plan || !activity.ready || busy || busyTask || recovering) return;
+    setBusy("generate"); setError(""); setMayRetryGeneration(false);
+    recordAttempt(plan, "generate");
+    setStep("progress");
+    try {
+      const task = await activity.startCreate(plan);
+      recordAttempt(plan, "generate", task.id);
+    } catch (err) {
+      setError(`Could not confirm generation: ${errorText(err)}`);
+      setRecovering(true);
+    } finally { setBusy(""); }
   }
   async function installDependencies() {
-    if (!created || !enabled || busy || busyTask) return;
+    if (!plan || !created || !activity.ready || busy || busyTask) return;
     const scope = created.scopes.find((item) => item.manager === selectedManager) ?? created.scopes[0];
     if (!scope) { setError("Project was created without a dependency scope. Open its configuration before installing."); return; }
     setBusy("install"); setError("");
-    try { const task = await activity.startScopedInstall(created.id, scope.id); setTaskId(task.id); setTaskKind("install"); setStep("progress"); }
-    catch (err) { setError(`Could not start dependency installation: ${errorText(err)}`); }
-    finally { setBusy(""); }
+    recordAttempt(plan, "install");
+    setStep("progress");
+    try {
+      const task = await activity.startScopedInstall(created.id, scope.id);
+      recordAttempt(plan, "install", task.id);
+    } catch (err) {
+      setError(`Could not confirm dependency installation: ${errorText(err)}`);
+      setRecovering(true);
+    } finally { setBusy(""); }
+  }
+  function resetAttempt() {
+    if (attemptKey) forgetPreference(attemptKey);
+    setTaskId(""); setTaskKind(""); setRecovering(false); setMayRetryGeneration(false);
+    setCreated(null); setDependenciesInstalled(false); setGenerationConfirmed(false);
   }
   function edit(next: () => void) {
     if (draftLocked) return;
+    if (step === "progress" || step === "ready") resetAttempt();
     next(); setPlan(null); setStep("details"); setError(""); setNotice("");
-    if (running && running.state !== "running") { setTaskId(""); setTaskKind(""); }
   }
 
   const reviewBlocker = !enabled ? "Connect to the engine to review a starter."
@@ -253,14 +335,16 @@ export function CreateProject({ enabled, packages, catalog, inventoryReady, acti
       </section>
     </div>}
     {step === "progress" && <section className="create-card" aria-live="polite"><h3>{taskKind === "generate" ? "Generating source" : "Installing dependencies"}</h3>
-      {running ? <><p className="meta"><span className="mono">{running.id}</span> · {running.state}</p><p>{running.message}</p></> : <p role="status">Submitting the task…</p>}
+      {running ? <><p className="meta"><span className="mono">{running.id}</span> · {running.state}</p><p>{running.message}</p></>
+        : <p role="status">{busy === "generate" || busy === "install" ? "Submitting the task…"
+          : !activity.ready ? "Waiting for the engine to report activity…" : busy || recovering ? "Checking the project and task result…" : "Task status unavailable."}</p>}
       {busyTask && running && <button type="button" className="btn" disabled={!enabled || running.cancelling} onClick={() => void activity.cancel(running.id)}>{running.cancelling ? "Cancelling…" : "Cancel task"}</button>}
-      {running && running.state !== "running" && running.state !== "succeeded" && taskKind === "generate" && plan &&
-        <><button type="button" className="btn" disabled={!enabled || Boolean(busy)} onClick={() => void generate()}>Retry generation</button><button type="button" className="btn" disabled={Boolean(busy)} onClick={() => edit(() => {})}>Edit project details</button></>}
-      {running && running.state !== "running" && running.state !== "succeeded" && taskKind === "install" && created &&
-        <button type="button" className="btn" disabled={!enabled || Boolean(busy)} onClick={() => void installDependencies()}>Retry dependency install</button>}
-      {running?.state === "succeeded" && taskKind === "generate" && plan && error &&
-        <button type="button" className="btn" disabled={!enabled || Boolean(busy)} onClick={() => void showGenerated(plan.request.name)}>Retry project lookup</button>}
+      {!busyTask && !busy && !recovering && plan && taskKind && <>
+        {mayRetryGeneration
+          ? <button type="button" className="btn" disabled={!activity.ready} onClick={() => void generate()}>Retry generation</button>
+          : <button type="button" className="btn" disabled={!activity.ready} onClick={() => setRecovering(true)}>Check creation status</button>}
+        <button type="button" className="btn" onClick={() => edit(() => {})}>Edit project details</button>
+      </>}
       {error && <p role="alert" className="action-error">{error}</p>}
       {activity.error && <div className="notice" role="alert">
         <span>Could not refresh the task. {activity.error}</span>
@@ -269,17 +353,17 @@ export function CreateProject({ enabled, packages, catalog, inventoryReady, acti
       {taskId && <button type="button" className="btn ghost" onClick={onActivity}>View activity</button>}
     </section>}
     {step === "ready" && created && <section className="create-card" aria-labelledby="create-ready-heading">
-      <h3 id="create-ready-heading">{created.name} was created</h3>
+      <h3 id="create-ready-heading">{created.name} {generationConfirmed ? "was created" : "is registered"}</h3>
       {notice && <p role="status">{notice}</p>}
       <p className="path mono">{created.root}</p>
-      {!dependenciesInstalled && <p className="hint">Dependencies missing from the package manager’s cache may need to be downloaded.</p>}
+      {!dependenciesInstalled && taskKind !== "install" && <p className="hint">Dependencies missing from the package manager’s cache may need to be downloaded.</p>}
       {error && <p role="alert" className="action-error">{error}</p>}
       <div className="row create-actions">
-        {!dependenciesInstalled && <button type="button" className="btn primary" disabled={!enabled || draftLocked}
+        {!dependenciesInstalled && taskKind !== "install" && <button type="button" className="btn primary" disabled={!activity.ready || draftLocked}
           onClick={() => void installDependencies()}>{busy === "install" ? "Starting…" : "Install dependencies"}</button>}
         <button type="button" className={dependenciesInstalled ? "btn primary" : "btn"}
           disabled={draftLocked} onClick={() => onOpenProject(created.id)}>Open project</button>
-        <button type="button" className="btn" disabled={draftLocked} onClick={() => { setStep("details"); setPlan(null); setCreated(null); setDependenciesInstalled(false); setTaskId(""); setTaskKind(""); setNotice(""); setError(""); setName(""); }}>Create another</button>
+        <button type="button" className="btn" disabled={draftLocked} onClick={() => edit(() => setName(""))}>Create another</button>
       </div>
     </section>}
     {error && step !== "progress" && step !== "ready" && <p role="alert" className="action-error create-error">{error}</p>}

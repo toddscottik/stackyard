@@ -3,7 +3,7 @@ import { createResource } from "./resource";
 
 export function useResource<T>(
   load: () => Promise<T>,
-  { enabled, pollMs = 0, identity }: { enabled: boolean; pollMs?: number; identity?: number | null },
+  { enabled, pollMs = 0, identity }: { enabled: boolean; pollMs?: number; identity?: string | number | null },
 ) {
   const controller = useMemo(() => createResource(load), [load, identity]);
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);

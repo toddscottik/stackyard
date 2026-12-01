@@ -194,7 +194,7 @@ export function Components({ catalog, packages, desktop, inventoryReady, visible
         )}
         <div className="row component-actions">
           {!pending && (
-            <button type="button" className="btn" aria-label={`Install ${notice ? "update for " : ""}${item.name} ${item.version}`} disabled={!desktop} onClick={() => void run(`install:${item.id}`, async () => {
+            <button type="button" className="btn" aria-label={`Install ${notice ? "update for " : ""}${item.name} ${item.version}`} disabled={!activity.ready} onClick={() => void run(`install:${item.id}`, async () => {
               await activity.startInstall(item);
               onRefresh();
             })}>

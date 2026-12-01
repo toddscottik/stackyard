@@ -46,7 +46,13 @@ export function App() {
 
   const enabled = desktop && Boolean(probe.value) && !probe.error;
   const engineId = probe.value?.pid ?? null;
-  const projects = useResource(api.projects, { enabled, identity: engineId, pollMs: 1200 });
+  const projects = useResource(api.projects, { enabled, identity: probe.value?.dataDir, pollMs: 1200 });
+  const refreshProjects = projects.refresh;
+  const projectEngine = useRef(engineId);
+  useEffect(() => {
+    if (enabled && projectEngine.current !== null && projectEngine.current !== engineId) refreshProjects();
+    projectEngine.current = engineId;
+  }, [enabled, engineId, refreshProjects]);
   const packages = useResource(api.packages, { enabled, identity: engineId });
   const componentUses = useResource(api.packageUses, { enabled: enabled && section === "components", identity: engineId });
   const catalog = useResource(api.catalog, { enabled, identity: engineId });
@@ -108,6 +114,7 @@ export function App() {
           available={known !== undefined}
           selected={selected}
           workspaceRequest={workspaceRequest}
+          engineId={engineId}
           onSelect={chooseProject}
           onImport={(project) => {
             updateProject(project);
@@ -145,7 +152,7 @@ export function App() {
       <div hidden={section !== "create"}>
         {enabled && <ResourceNotice name="installed components" resource={packages} />}
         {enabled && <ResourceNotice name="component catalog" resource={catalog} />}
-        <CreateProject enabled={enabled} packages={packages.value ?? []} catalog={catalog.value ?? []}
+        <CreateProject key={probe.value?.dataDir} dataDir={probe.value?.dataDir} enabled={enabled} packages={packages.value ?? []} catalog={catalog.value ?? []}
           inventoryReady={inventoryReady} activity={activity} onGenerated={updateProject} onPackagesChanged={packages.refresh}
           onActivity={() => setSection("activity")}
           onOpenProject={(id) => {
