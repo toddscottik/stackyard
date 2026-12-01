@@ -23,7 +23,7 @@ All workers may read existing documentation. Runtime caches and test data belong
 
 ## Remaining work — 1 December 2026
 
-Stage 16 is implemented. Stage 17.1 begins the Windows and macOS integrated acceptance matrix. Native Windows, PHP execution on macOS, OS/browser trust and integrated desktop checks remain open. See [the development plan](DEVELOPMENT_PLAN.md).
+Stage 17.1 completed the Windows and macOS [acceptance matrix](evidence/S17-ACCEPTANCE.md). Stage 17.2 runs the fresh-data and upgrade scenarios. Native desktop, macOS artifact and OS/browser trust gates remain open. See [the development plan](DEVELOPMENT_PLAN.md).
 
 | ID | Status / owner | Bounded scope | Dependency |
 | --- | --- | --- | --- |
@@ -36,7 +36,7 @@ Stage 16 is implemented. Stage 17.1 begins the Windows and macOS integrated acce
 | S14-DATABASES | Implemented / coordinator; target checks pending | Stage 14.4 restores managed database archives or SQLite copies into fresh targets. | [Instance workflows](evidence/S14-DATABASES.md), [credential mappings](evidence/S14-DATABASE-MAPPINGS.md), [reviewed `.env` export](evidence/S14-DOTENV.md) and [backup and restore](evidence/S14-BACKUP.md). Native MySQL and integrated desktop checks remain open. |
 | S15-WEB | Implemented / coordinator, target checks pending | Site configuration, Web settings, scoped project actions, data maintenance and About implemented through Stage 15.4. | [Site](evidence/S15-SITE.md), [Web](evidence/S15-WEB.md), [project actions](evidence/S15-ACTIONS.md) and [settings](evidence/S15-SETTINGS.md). Native PHP, Windows and OS/browser trust remain open. |
 | S16-USABILITY | Implemented / coordinator, target checks pending | Tasks 16.1–16.4. Desktop recovery states, keyboard traversal, offline rendering and operation recovery. | [Recovery states](evidence/S16-STATES.md), [keyboard and native controls](evidence/S16-KEYBOARD.md), [offline startup and rendering](evidence/S16-OFFLINE.md), and [operation recovery](evidence/S16-RECOVERY.md). |
-| S17-ACCEPTANCE | Ready / coordinator | Begin with the Stage 17.1 acceptance matrix, then exercise the integrated app on Windows and macOS. | Stages 8A and 9–16; approved artifacts for every advertised target capability. |
+| S17-ACCEPTANCE | In progress / coordinator | Stage 17.1 matrix complete. Start Stage 17.2 fresh-data and upgrade cases on Windows and macOS. | [Case procedures, pins and open gates](evidence/S17-ACCEPTANCE.md). Approved artifacts remain required for each managed capability. |
 | S18-PUBLIC | Deferred / unassigned | Signing, notarization, verified distribution/updater and clean-machine release tests | Stage 17 and distribution/license decisions |
 
 A stage is a sequence of small assignments, not one instruction to implement everything concurrently. Before dispatch, choose one numbered task and assign exact writable paths, inputs, output examples, checks, evidence and a handoff under AGENT_WORKFLOW.md. Coordinator owns schema/protocol/lockfiles/status; no workers are assigned here.

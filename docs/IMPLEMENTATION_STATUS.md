@@ -35,7 +35,7 @@ Updated 1 December 2026 after Stage 15.1 implementation and macOS verification.
 | 14: Complete project database workflows | Implemented through 14.4. Native macOS PostgreSQL and SQLite checks include fresh-target restore and preservation of current data. | Stage 15.1 project Site workflow. Native MySQL and integrated desktop acceptance remain open. |
 | 15: Complete sites, HTTPS and desktop settings | Implemented through 15.4. Native macOS verified routing, scoped runtime environments, reviewed package cleanup and redacted report saves. | Native PHP, Windows and OS/browser trust remain open. |
 | 16: Desktop usability and failure recovery | Implemented through 16.4. Chrome exercised activity, creation and configuration recovery across navigation, reconnect and relaunch. Native macOS verified creation recovery across an engine restart. | Stage 17.1 integrated acceptance matrix. Native webview, dialog and assistive-technology checks remain open. |
-| 17: Accept the integrated app on Windows and macOS | Not started | A release-candidate acceptance report for Windows 10 x64 and the M1 Pro running macOS 14.5 arm64. |
+| 17: Accept the integrated app on Windows and macOS | 17.1 acceptance matrix complete. Candidate runs are pending. | Stage 17.2 fresh-data and upgrade runs for Windows 10 x64 and macOS 14.5 arm64, starting with P1 in the [acceptance matrix](evidence/S17-ACCEPTANCE.md). |
 | 18: public release | Deferred; depends on 17 | Signing/notarization, distribution, updater, clean-machine release checks and license decisions |
 
 ## Open evidence gaps
@@ -317,3 +317,7 @@ Stackyard bundles IBM Plex Sans and Mono with their license and explains which p
 ## Stage 16.4 coordinator handoff — 1 December 2026
 
 Activity waits for an engine snapshot before accepting new work after reconnect or a lost reply. The wizard resumes a reviewed creation from the task board and the registered project path. Configuration retains edits during tab switches and checks the manifest before allowing another save after an unconfirmed reply. Stage 17.1 builds the integrated acceptance matrix. [Stage 16.4 evidence](evidence/S16-RECOVERY.md)
+
+## Stage 17.1 coordinator handoff — 1 December 2026
+
+The [acceptance matrix](evidence/S17-ACCEPTANCE.md) maps Stages 0–16, including 8A, to runnable fixtures or native procedures on Windows 10 x64 and macOS 14.5 arm64. It records exact candidate metadata, what earlier results demonstrate, and the open artifact and platform gates. Local links, procedure anchors, test target names and Markdown table structure were checked. Stage 17.2 starts with a clean candidate and a separate upgrade scenario on each target.
