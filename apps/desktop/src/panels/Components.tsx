@@ -217,6 +217,9 @@ export function Components({ catalog, packages, desktop, inventoryReady, visible
       <section className="pane" aria-labelledby="component-inventory">
         <h2 id="component-inventory">Component inventory</h2>
         {!desktop && <p className="empty">Connect to the engine to manage components.</p>}
+        {inventoryReady && catalog.some((item) => !installedIds.has(item.id)) && <p className="hint">
+          Installing a version from the catalog requires a download. Installed versions remain usable offline.
+        </p>}
         {inventoryResult && <p className="hint" role="status">{inventoryResult}</p>}
         {inventoryReady && groups.map(([kind, heading]) => {
           const installed = packages.filter((item) => item.kind === kind);

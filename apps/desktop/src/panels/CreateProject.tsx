@@ -239,7 +239,10 @@ export function CreateProject({ enabled, packages, catalog, inventoryReady, acti
         {plan ? <>
           <p className="meta">Stackyard checks the destination again before creating files.</p>
           <h4>Files to create</h4><ul className="create-list">{plan.files.map((file) => <li key={file}><code className="mono">{file}</code></li>)}</ul>
-          <h4>Downloads</h4>{planDownloads.length ? <ul className="create-list">{planDownloads.map((item) => <li key={item.id}>{item.name} {item.version} · {item.target}</li>)}</ul> : <p className="meta">No runtime downloads in this plan.</p>}
+          <h4>Downloads</h4>{planDownloads.length ? <>
+            <p className="hint">Generation needs network access for the listed components if they are still missing.</p>
+            <ul className="create-list">{planDownloads.map((item) => <li key={item.id}>{item.name} {item.version} · {item.target}</li>)}</ul>
+          </> : <p className="meta">No runtime downloads in this plan.</p>}
           <h4>Commands (argument arrays)</h4><div className="create-commands"><p><strong>Install</strong><code className="mono">{JSON.stringify(plan.install_command)}</code></p><p><strong>Launch</strong><code className="mono">{JSON.stringify(plan.launch_command)}</code></p></div>
           {plan.notes.map((item, index) => <p className="hint" key={index}>{item}</p>)}
         </> : <p className="hint">{reviewBlocker || "Review the project to see its exact files and commands."}</p>}
@@ -269,6 +272,7 @@ export function CreateProject({ enabled, packages, catalog, inventoryReady, acti
       <h3 id="create-ready-heading">{created.name} was created</h3>
       {notice && <p role="status">{notice}</p>}
       <p className="path mono">{created.root}</p>
+      {!dependenciesInstalled && <p className="hint">Dependencies missing from the package manager’s cache may need to be downloaded.</p>}
       {error && <p role="alert" className="action-error">{error}</p>}
       <div className="row create-actions">
         {!dependenciesInstalled && <button type="button" className="btn primary" disabled={!enabled || draftLocked}

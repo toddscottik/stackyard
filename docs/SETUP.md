@@ -41,4 +41,6 @@ cargo run -p stackyard-cli -- diagnostics
 
 `deps install` follows the project's lockfile. `deps update` changes that project's dependencies only. It does not switch the runtime. `diagnostics` prints a redacted report, or writes it when given a path.
 
+The desktop bundles its fonts and can open with the internet disconnected. Projects with an installed runtime and dependencies can still start through the local engine. Installing a component from the catalog requires access to its download source. Dependency commands may contact the registries or other sources configured for the project when packages are missing from the package manager’s cache.
+
 Closing the desktop window hides it. Quit stops managed work unless Settings has background mode on.

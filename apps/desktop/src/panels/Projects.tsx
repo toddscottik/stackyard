@@ -487,6 +487,7 @@ function Dependencies({ project, packages, packagesReady, enabled, onProject, ac
       </div>
       <section className="project-panel dependency-actions" aria-labelledby="dependency-actions-heading">
         <h3 id="dependency-actions-heading">Package actions</h3>
+        <p className="hint">Your package manager may need network access to fetch dependencies missing from its cache.</p>
         <div className="field">
           <label htmlFor="dep-package">Package</label>
           <input id="dep-package" className="input" disabled={busy} value={packageName} onChange={(event) => setPackageName(event.target.value)}

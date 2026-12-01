@@ -180,6 +180,7 @@ function ScopedPhpStack({ project, scope, enabled, activity, onActivity, refresh
         <h3>PHP runtime</h3>
         <p className="hint"><span className="mono">{abiDetails(status.identity)}</span></p>
         {status.limitations && <p className="hint">{status.limitations}</p>}
+        {available.length > 0 && <p className="hint">Downloading a new extension requires network access to its source.</p>}
         {!resource.error && <button type="button" className="btn ghost" disabled={disabled} onClick={resource.refresh}>Refresh extensions</button>}
       </section>
       <section className="block" aria-label="Extension profile">
