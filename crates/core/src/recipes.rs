@@ -162,7 +162,7 @@ fn definition(id: &str, manager: &str) -> Option<Definition> {
     Some(Definition {
         info: RecipeInfo {
             id: id.into(),
-            version: 1,
+            version: if id == "next-app" { 2 } else { 1 },
             title: match id {
                 "node-http" => "Node HTTP",
                 "next-app" => "Next.js",
@@ -256,6 +256,21 @@ pub fn render_recipe(id: &str, manager: &str, name: &str) -> Result<RenderedReci
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn next_starter_matches_the_import_fixture_dependencies() {
+        let generated = render_recipe("next-app", "pnpm", "hello-next").unwrap();
+        let files: std::collections::BTreeMap<_, _> = generated.files.into_iter().collect();
+        let manifest: serde_json::Value = serde_json::from_slice(&files["package.json"]).unwrap();
+        let import: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../fixtures/next-app/package.json"))
+                .unwrap();
+        assert_eq!(manifest["dependencies"], import["dependencies"]);
+        assert_eq!(
+            files["pnpm-lock.yaml"],
+            include_bytes!("../../../fixtures/next-app/pnpm-lock.yaml")
+        );
+    }
 
     #[test]
     fn every_generated_manifest_parses_and_names_are_safe() {

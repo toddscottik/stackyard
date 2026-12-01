@@ -35,7 +35,7 @@ Updated 1 December 2026 after Stage 15.1 implementation and macOS verification.
 | 14: Complete project database workflows | Implemented through 14.4. Native macOS PostgreSQL and SQLite checks include fresh-target restore and preservation of current data. | Stage 15.1 project Site workflow. Native MySQL and integrated desktop acceptance remain open. |
 | 15: Complete sites, HTTPS and desktop settings | Implemented through 15.4. Native macOS verified routing, scoped runtime environments, reviewed package cleanup and redacted report saves. | Native PHP, Windows and OS/browser trust remain open. |
 | 16: Desktop usability and failure recovery | Implemented through 16.4. Chrome exercised activity, creation and configuration recovery across navigation, reconnect and relaunch. Native macOS verified creation recovery across an engine restart. | Stage 17.1 integrated acceptance matrix. Native webview, dialog and assistive-technology checks remain open. |
-| 17: Accept the integrated app on Windows and macOS | 17.1 acceptance matrix complete. Candidate runs are pending. | Stage 17.2 fresh-data and upgrade runs for Windows 10 x64 and macOS 14.5 arm64, starting with P1 in the [acceptance matrix](evidence/S17-ACCEPTANCE.md). |
+| 17: Accept the integrated app on Windows and macOS | 17.2 partial. macOS fresh-data and schema-11 upgrade cases ran. The patched Next.js 16.4.6 candidate passed Apache HTTPS and browser Fast Refresh. | Complete Windows 10 x64 and the remaining macOS desktop, managed artifact and OS/browser trust gates. See the [candidate results](evidence/S17-2-CANDIDATE.md). |
 | 18: public release | Deferred; depends on 17 | Signing/notarization, distribution, updater, clean-machine release checks and license decisions |
 
 ## Open evidence gaps
@@ -321,3 +321,7 @@ Activity waits for an engine snapshot before accepting new work after reconnect 
 ## Stage 17.1 coordinator handoff — 1 December 2026
 
 The [acceptance matrix](evidence/S17-ACCEPTANCE.md) maps Stages 0–16, including 8A, to runnable fixtures or native procedures on Windows 10 x64 and macOS 14.5 arm64. It records exact candidate metadata, what earlier results demonstrate, and the open artifact and platform gates. Local links, procedure anchors, test target names and Markdown table structure were checked. Stage 17.2 starts with a clean candidate and a separate upgrade scenario on each target.
+
+## Stage 17.2 coordinator handoff — 1 December 2026
+
+The arm64 candidate built with its embedded desktop. Native CLI/engine runs exercised all four starters, manifest-free and mixed-scope imports, and a schema-11-to-12 upgrade that preserved selections, files and SQLite data. The configured PostgreSQL, SQLite, Memcached and Apache fixture gates passed. Updating the Next.js starter and import fixture to 16.4.6 fixed the publication failure. The rebuilt candidate served Next.js and Flask concurrently over HTTPS, and Chrome received a WebSocket 101 and applied a source edit without navigating. In a native WKWebView with isolated data, all four starters passed Generate, Install, Start and Stop, and the upgraded profile displayed its retained setting. Windows 10 x64 and the remaining macOS desktop, managed artifact and OS/browser trust gates are pending. [Stage 17.2 results](evidence/S17-2-CANDIDATE.md)
