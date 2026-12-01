@@ -23,6 +23,11 @@
     }
   },
   "bundle": {
-    "active": false
+    "active": false,
+    "icon": [
+      "icons/development/128x128.png",
+      "icons/development/icon.icns",
+      "icons/development/icon.ico"
+    ]
   }
 }

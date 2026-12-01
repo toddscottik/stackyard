@@ -322,6 +322,8 @@ Stage 8 must exercise a pnpm-based Next.js fixture and a pip-managed Python envi
 
 **Deliver:** signed release pipeline/updater, macOS notarization, package provenance and notices, catalog signing/rotation, documented OS/version policy, clean-machine tests, and contribution/support documentation. Publish an explicit capability matrix including Stage 8A status; do not advertise PHP/extensions before their acceptance checks pass. Expand one provider at a time: Go, then other languages/services based on demand. Add Linux/Intel Mac support only with actual package and runtime evidence.
 
+Rework the provisional isometric SY yard [development icon](../apps/desktop/src-tauri/icons/development/stackyard.png) before public release.
+
 **Acceptance:** a clean target machine can install, run, update, and uninstall with verified packages and preserved user data. A new provider passes the same install/launch/stop/update contract. Publication and hosting are separate user decisions; this plan does not itself publish anything.
 
 ## Agent execution and handoff rules
