@@ -163,25 +163,6 @@ pub fn require_free(port: u16) -> Result<()> {
     })
 }
 
-/// `.localhost` names are not written here. The caller adds a `.test` name, or a
-/// `.localhost` name only after checking that this machine does not resolve it.
-pub fn merge_hosts(existing: &str, entries: &[(&str, &str)]) -> String {
-    let mut kept: Vec<String> = existing
-        .lines()
-        .filter(|line| !line.trim_end().ends_with(HOSTS_MARK))
-        .map(str::to_string)
-        .collect();
-    for (host, ip) in entries {
-        kept.push(format!("{ip} {host} {HOSTS_MARK}"));
-    }
-    if kept.is_empty() {
-        return String::new();
-    }
-    let mut text = kept.join("\n");
-    text.push('\n');
-    text
-}
-
 pub fn label_resolves_to_loopback(host: &str) -> bool {
     const TTL: std::time::Duration = std::time::Duration::from_secs(30);
     const WAIT: std::time::Duration = std::time::Duration::from_millis(400);
@@ -629,55 +610,6 @@ pub fn fingerprint(pem: &str) -> String {
     hex::encode(Sha256::digest(pem.as_bytes()))
 }
 
-pub fn os_trust_command(remove: bool, ca: &Path) -> Result<Vec<String>> {
-    let path = ca.display().to_string();
-    if cfg!(windows) {
-        if remove {
-            Ok(vec![
-                "certutil".to_string(),
-                "-user".to_string(),
-                "-delstore".to_string(),
-                "Root".to_string(),
-                "Stackyard local CA".to_string(),
-            ])
-        } else {
-            Ok(vec![
-                "certutil".to_string(),
-                "-user".to_string(),
-                "-addstore".to_string(),
-                "-f".to_string(),
-                "Root".to_string(),
-                path,
-            ])
-        }
-    } else if cfg!(target_os = "macos") {
-        if remove {
-            Ok(vec![
-                "security".to_string(),
-                "delete-certificate".to_string(),
-                "-c".to_string(),
-                "Stackyard local CA".to_string(),
-            ])
-        } else {
-            Ok(vec![
-                "security".to_string(),
-                "add-trusted-cert".to_string(),
-                "-d".to_string(),
-                "-r".to_string(),
-                "trustRoot".to_string(),
-                "-k".to_string(),
-                "login.keychain".to_string(),
-                path,
-            ])
-        }
-    } else {
-        Err(Error::InvalidMessage(
-            "this build does not change the system trust store. Install the CA file into a directory you choose"
-                .to_string(),
-        ))
-    }
-}
-
 fn cert_err(err: rcgen::Error) -> Error {
     Error::InvalidMessage(format!("certificate: {err}"))
 }
@@ -723,16 +655,6 @@ mod tests {
         assert!(accept_listen_port(80).is_err());
         assert!(accept_listen_port(443).is_err());
         assert_eq!(accept_listen_port(18080).unwrap(), 18080);
-    }
-
-    #[test]
-    fn hosts_merge_drops_only_marked_lines() {
-        let existing = "127.0.0.1 kept.example\n10.0.0.8 old.test # stackyard\n# comment\n";
-        let merged = merge_hosts(existing, &[("notes.test", "127.0.0.1")]);
-        assert!(merged.contains("127.0.0.1 kept.example"));
-        assert!(merged.contains("# comment"));
-        assert!(!merged.contains("old.test"));
-        assert!(merged.contains("127.0.0.1 notes.test # stackyard\n"));
     }
 
     #[test]

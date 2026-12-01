@@ -143,6 +143,17 @@ export type Front = {
   resolvesLocalhost: boolean;
   sites: FrontSite[];
 };
+export type WebChange =
+  | { kind: "ports"; httpPort: number; httpsPort: number }
+  | { kind: "hosts"; path: string | null; remove: boolean }
+  | { kind: "certificate"; directory: string | null; remove: boolean };
+export type WebReview = {
+  revision: string;
+  detail:
+    | { kind: "ports"; currentHttpPort: number; currentHttpsPort: number; httpPort: number; httpsPort: number; siteCount: number; reload: boolean }
+    | { kind: "hosts"; path: string; system: boolean; added: string[]; removed: string[]; conflicts: string[] }
+    | { kind: "certificate"; caPath: string; sha256: string; thumbprint: string; directory: string | null; changedFiles: string[]; remove: boolean };
+};
 export type Logs = { offset: number; nextOffset: number; text: string };
 export type UpdateNotice = { kind: string; subject: string; detail: string };
 export type CacheInstance = {
@@ -339,6 +350,10 @@ export const api = {
   openProject: (projectId: string, action: string, serviceId: string) =>
     invoke<void>("open_project", { projectId, action, serviceId }),
   front: () => invoke<Front>("front_status"),
+  previewWebChange: (change: WebChange) => invoke<WebReview>("preview_web_change", { change }),
+  applyWebChange: (change: WebChange, revision: string) => invoke<Front>("apply_web_change", { change, revision }),
+  pickHostsFile: () => invoke<string | null>("pick_hosts_file"),
+  pickCertificateDirectory: () => invoke<string | null>("pick_certificate_directory"),
   inspectProjectSite: (projectId: string) => invoke<SiteInspection>("inspect_project_site", { projectId }),
   saveProjectSite: (projectId: string, revision: string, site: ConfigSite | null) =>
     invoke<SiteInspection>("save_project_site", { projectId, revision, site }),

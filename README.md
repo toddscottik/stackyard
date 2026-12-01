@@ -38,6 +38,8 @@ Use **Databases → Backup and restore** inside a project to save a managed data
 
 Use the project’s **Site** tab to save an HTTP service, static directory, or PHP FastCGI route. Publish or apply the saved route explicitly. The tab shows both published URLs, their current target, and the effect of restarting shared Apache. [Stage 15.1 evidence](docs/evidence/S15-SITE.md)
 
+Open **Settings → Web** to preview and change Apache’s loopback ports. Review hosts entries before applying them to a file copy. The same page shows the lines for a system hosts edit and the certificate identity for adding or removing current-user HTTPS trust through the operating system. [Stage 15.2 evidence](docs/evidence/S15-WEB.md)
+
 Development commands, from the repository root:
 
 ```text

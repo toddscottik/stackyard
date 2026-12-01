@@ -8,7 +8,8 @@ use std::thread;
 use std::time::Duration;
 
 use stackyard_core::configuration::{ConfigSite, SiteInspection};
-use stackyard_core::{roundtrip, Command as Request, Outcome};
+use stackyard_core::web_settings::{Change, Detail, Review};
+use stackyard_core::{roundtrip, Command as Request, Outcome, PublicationRecord, Store};
 
 struct Fixture {
     root: PathBuf,
@@ -43,6 +44,29 @@ impl Fixture {
 
     async fn call(&self, request: Request) -> Outcome {
         roundtrip(&self.data, request).await.unwrap()
+    }
+
+    async fn review(&self, change: &Change) -> Review {
+        let Outcome::WebChangeReview { review } = self
+            .call(Request::PreviewWebChange {
+                change: change.clone(),
+            })
+            .await
+        else {
+            panic!("expected a Web settings preview");
+        };
+        review
+    }
+
+    async fn apply(&self, change: &Change, review: &Review) -> stackyard_core::Result<Outcome> {
+        roundtrip(
+            &self.data,
+            Request::ApplyWebChange {
+                change: change.clone(),
+                revision: review.revision.clone(),
+            },
+        )
+        .await
     }
 
     async fn record(&self, role: &str, path: &Path) {
@@ -434,6 +458,56 @@ http.server.ThreadingHTTPServer(('127.0.0.1', int(os.environ['PORT'])), Handler)
             .contains("static-rewrite")
     );
 
+    let pair = [reserve(), reserve()];
+    let moved_http = pair[0].local_addr().unwrap().port();
+    let moved_https = pair[1].local_addr().unwrap().port();
+    drop(pair);
+    let move_ports = Change::Ports {
+        http_port: moved_http,
+        https_port: moved_https,
+    };
+    let review = fixture.review(&move_ports).await;
+    assert!(matches!(
+        review.detail,
+        Detail::Ports {
+            reload: true,
+            site_count: 3,
+            ..
+        }
+    ));
+    assert!(request("studio.localhost", http, "/", None, &[]).contains("web http"));
+    let port_blocker = TcpListener::bind(("127.0.0.1", moved_https)).unwrap();
+    assert!(fixture.apply(&move_ports, &review).await.is_err());
+    assert!(request("studio.localhost", http, "/", None, &[]).contains("web http"));
+    drop(port_blocker);
+    let Outcome::Front {
+        http_port,
+        https_port,
+        ..
+    } = fixture.apply(&move_ports, &review).await.unwrap()
+    else {
+        panic!("expected changed front ports");
+    };
+    assert_eq!((http_port, https_port), (moved_http, moved_https));
+    assert!(request("studio.localhost", moved_http, "/", None, &[]).contains("web http"));
+    assert!(
+        request("python-site.localhost", moved_https, "/", Some(ca), &[]).contains("python-ready")
+    );
+    assert!(fixture.apply(&move_ports, &review).await.is_err());
+    let revert = Change::Ports {
+        http_port: http,
+        https_port: https,
+    };
+    fixture
+        .apply(&revert, &fixture.review(&revert).await)
+        .await
+        .unwrap();
+    assert!(request("studio.localhost", http, "/", None, &[]).contains("web http"));
+    assert!(
+        request("static-site.localhost", https, "/routed", Some(ca), &[])
+            .contains("static-rewrite")
+    );
+
     let Outcome::Front { sites, .. } = fixture.publish("studio", &saved.revision).await else {
         panic!("expected Apache status");
     };
@@ -498,4 +572,158 @@ root = "public"
         .await;
     assert!(request("python-site.localhost", https, "/", Some(ca), &[]).contains("python-ready"));
     assert_eq!(fixture.inspect("studio").await.site, Some(next));
+}
+
+#[tokio::test]
+async fn reviewed_web_files_preserve_unrelated_entries_and_refuse_changed_targets() {
+    let fixture = Fixture::start().await;
+    let store = Store::open(&fixture.data).unwrap();
+    for (project, host) in [
+        ("first", "ready.test"),
+        ("second", "conflict.test"),
+        ("third", "already.test"),
+    ] {
+        fixture
+            .import(
+                project,
+                &format!("schema = 1\nname = \"{project}\"\n[site]\nroot = \"public\"\n"),
+                &[("public/index.html", "fixture")],
+            )
+            .await;
+        store
+            .upsert_publication(&PublicationRecord {
+                project_id: project.into(),
+                host: host.into(),
+                mode: "static".into(),
+                service_id: String::new(),
+                static_dir: ".".into(),
+                declared_port: None,
+            })
+            .unwrap();
+    }
+
+    let hosts = fixture.root.join("hosts");
+    let original = "\u{feff}# test file\r\n192.0.2.1 another.example CONFLICT.TEST\r\n::1 ALREADY.TEST\r\n10.0.0.8 owner.test # stackyard\r\n# no final newline";
+    fs::write(&hosts, original).unwrap();
+    let named_hosts = |remove| Change::Hosts {
+        path: Some(hosts.display().to_string()),
+        remove,
+    };
+    let sync = named_hosts(false);
+    let review = fixture.review(&sync).await;
+    let Detail::Hosts {
+        system,
+        ref added,
+        ref removed,
+        ref conflicts,
+        ..
+    } = review.detail
+    else {
+        panic!("expected hosts preview");
+    };
+    assert!(!system);
+    assert_eq!(added, &["127.0.0.1 ready.test # stackyard"]);
+    assert!(removed.is_empty());
+    assert_eq!(conflicts, &["conflict.test"]);
+    assert_eq!(fs::read_to_string(&hosts).unwrap(), original);
+    let edited = format!("{original}\r\n# edited in another application");
+    fs::write(&hosts, &edited).unwrap();
+    assert!(fixture.apply(&sync, &review).await.is_err());
+    assert_eq!(fs::read_to_string(&hosts).unwrap(), edited);
+    fixture
+        .apply(&sync, &fixture.review(&sync).await)
+        .await
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&hosts).unwrap(),
+        format!(
+            "\u{feff}127.0.0.1 ready.test # stackyard\r\n{}",
+            edited.trim_start_matches('\u{feff}')
+        )
+    );
+    let remove = named_hosts(true);
+    fixture
+        .apply(&remove, &fixture.review(&remove).await)
+        .await
+        .unwrap();
+    assert_eq!(fs::read_to_string(&hosts).unwrap(), edited);
+
+    let system = Change::Hosts {
+        path: None,
+        remove: true,
+    };
+    let system_review = fixture.review(&system).await;
+    assert!(matches!(
+        system_review.detail,
+        Detail::Hosts { system: true, .. }
+    ));
+    assert!(fixture
+        .apply(&system, &system_review)
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("operating system"));
+
+    let folder = fixture.root.join("trust");
+    fs::create_dir(&folder).unwrap();
+    let foreign = folder.join("other.pem");
+    fs::write(&foreign, "unrelated certificate").unwrap();
+    let bootstrap = fixture.root.join("bootstrap");
+    fs::create_dir(&bootstrap).unwrap();
+    fixture
+        .call(Request::TrustInstall {
+            directory: bootstrap.display().to_string(),
+        })
+        .await;
+    let cert = folder.join("stackyard-ca.pem");
+    let named_cert = |remove| Change::Certificate {
+        directory: Some(folder.display().to_string()),
+        remove,
+    };
+    let install = named_cert(false);
+    let review = fixture.review(&install).await;
+    assert!(!cert.exists());
+    assert!(
+        matches!(&review.detail, Detail::Certificate { sha256, thumbprint, changed_files, .. }
+        if sha256.len() == 64 && thumbprint.len() == 40 && changed_files.len() == 2)
+    );
+    fs::write(&cert, "a foreign certificate").unwrap();
+    assert!(fixture.apply(&install, &review).await.is_err());
+    assert_eq!(fs::read_to_string(&cert).unwrap(), "a foreign certificate");
+    fs::remove_file(&cert).unwrap();
+    fixture.apply(&install, &review).await.unwrap();
+    let original_cert = fs::read(&cert).unwrap();
+    assert_eq!(
+        original_cert,
+        fs::read(bootstrap.join("stackyard-ca.pem")).unwrap()
+    );
+    let remove = named_cert(true);
+    let removal = fixture.review(&remove).await;
+    fs::write(&cert, "replacement certificate").unwrap();
+    assert!(fixture.apply(&remove, &removal).await.is_err());
+    assert_eq!(
+        fs::read_to_string(&cert).unwrap(),
+        "replacement certificate"
+    );
+    fs::write(&cert, original_cert).unwrap();
+    fixture
+        .apply(&remove, &fixture.review(&remove).await)
+        .await
+        .unwrap();
+    assert!(!cert.exists());
+    assert!(!folder.join("stackyard-ca.pem.fingerprint").exists());
+    assert_eq!(
+        fs::read_to_string(foreign).unwrap(),
+        "unrelated certificate"
+    );
+    let system = Change::Certificate {
+        directory: None,
+        remove: false,
+    };
+    assert!(fixture
+        .apply(&system, &fixture.review(&system).await)
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("operating system"));
 }

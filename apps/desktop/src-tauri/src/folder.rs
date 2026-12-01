@@ -21,6 +21,16 @@ pub async fn pick_database_backup(window: WebviewWindow) -> Result<Option<String
 }
 
 #[tauri::command]
+pub async fn pick_hosts_file(window: WebviewWindow) -> Result<Option<String>, String> {
+    pick_path(window, Selection::Hosts).await
+}
+
+#[tauri::command]
+pub async fn pick_certificate_directory(window: WebviewWindow) -> Result<Option<String>, String> {
+    pick_path(window, Selection::CertificateDirectory).await
+}
+
+#[tauri::command]
 pub async fn save_database_file(
     window: WebviewWindow,
     name: String,
@@ -33,6 +43,8 @@ enum Selection {
     Component,
     Sqlite,
     Backup,
+    Hosts,
+    CertificateDirectory,
     SaveDatabase(String),
 }
 
@@ -44,6 +56,8 @@ impl Selection {
             Self::Component => "Choose an executable or composer.phar",
             Self::Sqlite => "Choose an existing SQLite file",
             Self::Backup => "Choose a database backup",
+            Self::Hosts => "Choose a hosts file copy",
+            Self::CertificateDirectory => "Choose a folder for the certificate copy",
             Self::SaveDatabase(_) => "Choose a new database file",
         }
     }
@@ -98,7 +112,9 @@ fn pick(window: &WebviewWindow, selection: Selection) -> Result<Option<String>, 
             dialog.SetOptions(
                 dialog.GetOptions()?
                     | match &selection {
-                        Selection::ProjectParent => FOS_PICKFOLDERS,
+                        Selection::ProjectParent | Selection::CertificateDirectory => {
+                            FOS_PICKFOLDERS
+                        }
                         Selection::SaveDatabase(_) => FOS_PATHMUSTEXIST,
                         _ => FOS_FILEMUSTEXIST,
                     }
@@ -140,7 +156,10 @@ fn pick(_window: &WebviewWindow, selection: Selection) -> Result<Option<String>,
             .ok_or("Save dialog did not return a filesystem path")?;
         return Ok(Some(path.to_string()));
     }
-    let directory = matches!(selection, Selection::ProjectParent);
+    let directory = matches!(
+        selection,
+        Selection::ProjectParent | Selection::CertificateDirectory
+    );
     // AppKit owns the panel and returns a retained file URL for the selection.
     let panel = NSOpenPanel::openPanel(main);
     panel.setTitle(Some(&NSString::from_str(selection.title())));

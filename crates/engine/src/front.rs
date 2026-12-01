@@ -11,12 +11,12 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use stackyard_core::web_settings::{CertificatePlan, Change, Detail, HostsPlan, Review};
 use stackyard_core::{
-    accept_listen_port, create_ca, fingerprint, issue_leaf, label_resolves_to_loopback,
-    load_project_manifest, merge_hosts, module_directory, render_httpd, require_free, site_root,
-    upstream_for, Error, HttpdSpec, ListenPorts, Manifest, Material, Outcome, ProjectRecord,
-    PublicationRecord, Result, SiteKind, SiteView, Store, Upstream, VirtualSite,
-    DEFAULT_HTTPS_PORT, DEFAULT_HTTP_PORT, RESTART_IMPACT, TRUST_FILE,
+    accept_listen_port, create_ca, issue_leaf, label_resolves_to_loopback, load_project_manifest,
+    module_directory, render_httpd, require_free, site_root, upstream_for, Error, HttpdSpec,
+    ListenPorts, Manifest, Material, Outcome, ProjectRecord, PublicationRecord, Result, SiteKind,
+    SiteView, Store, Upstream, VirtualSite, DEFAULT_HTTPS_PORT, DEFAULT_HTTP_PORT, RESTART_IMPACT,
 };
 
 use crate::group::{self, GroupProcess};
@@ -161,22 +161,13 @@ impl Front {
     }
 
     pub fn set_ports(&self, http_port: u16, https_port: u16) -> Result<Outcome> {
-        let http_port = accept_listen_port(http_port)?;
-        let https_port = accept_listen_port(https_port)?;
-        if http_port == https_port {
-            return Err(Error::InvalidMessage(
-                "the HTTP and HTTPS ports have to be different".to_string(),
-            ));
+        let (current, next) = self.review_ports(http_port, https_port)?;
+        if next == current {
+            return self.view();
         }
-        let current = self.ports()?;
-        let next = ListenPorts {
-            http: http_port,
-            https: https_port,
-        };
-        self.check_new_ports(&next, &current)?;
         let store = Store::open(&self.data_dir)?;
         let rows = store.list_publications()?;
-        let running = !rows.is_empty() && self.running_pid()?.is_some();
+        let running = !rows.is_empty() && self.active_pid()?.is_some();
         if running {
             self.commit(&rows, &next)?;
         }
@@ -189,6 +180,117 @@ impl Front {
         self.view()
     }
 
+    fn review_ports(&self, http_port: u16, https_port: u16) -> Result<(ListenPorts, ListenPorts)> {
+        let http = accept_listen_port(http_port)?;
+        let https = accept_listen_port(https_port)?;
+        if http == https {
+            return Err(Error::InvalidMessage(
+                "The HTTP and HTTPS ports must be different.".into(),
+            ));
+        }
+        let current = self.ports()?;
+        let next = ListenPorts { http, https };
+        if next != current {
+            self.check_new_ports(&next, &current)?;
+        }
+        Ok((current, next))
+    }
+
+    fn port_review(&self, http_port: u16, https_port: u16) -> Result<Review> {
+        let (current, next) = self.review_ports(http_port, https_port)?;
+        let rows = Store::open(&self.data_dir)?.list_publications()?;
+        let pid = self.active_pid()?;
+        Review::new(
+            Detail::Ports {
+                current_http_port: current.http,
+                current_https_port: current.https,
+                http_port: next.http,
+                https_port: next.https,
+                site_count: rows.len(),
+                reload: pid.is_some() && next != current && !rows.is_empty(),
+            },
+            (
+                pid,
+                rows.iter()
+                    .map(|row| (&row.project_id, &row.host))
+                    .collect::<Vec<_>>(),
+            ),
+        )
+    }
+
+    pub fn preview_web_change(&self, change: &Change) -> Result<Outcome> {
+        let review = match change {
+            Change::Ports {
+                http_port,
+                https_port,
+            } => self.port_review(*http_port, *https_port)?,
+            Change::Hosts { path, remove } => {
+                self.hosts_plan(path.as_deref().map(Path::new), *remove)?
+                    .review
+            }
+            Change::Certificate { directory, remove } => {
+                self.certificate_plan(directory.as_deref().map(Path::new), *remove)?
+                    .review
+            }
+        };
+        Ok(Outcome::WebChangeReview { review })
+    }
+
+    pub fn apply_web_change(&self, change: &Change, revision: &str) -> Result<Outcome> {
+        match change {
+            Change::Ports {
+                http_port,
+                https_port,
+            } => {
+                self.port_review(*http_port, *https_port)?
+                    .require(revision)?;
+                self.set_ports(*http_port, *https_port)
+            }
+            Change::Hosts { path, remove } => {
+                let plan = self.hosts_plan(path.as_deref().map(Path::new), *remove)?;
+                plan.review.require(revision)?;
+                plan.apply()?;
+                self.view()
+            }
+            Change::Certificate { directory, remove } => {
+                let directory = directory.as_deref().map(Path::new);
+                let plan = self.certificate_plan(directory, *remove)?;
+                plan.review.require(revision)?;
+                plan.apply()?;
+                self.record_certificate_change(directory, *remove)
+            }
+        }
+    }
+
+    fn hosts_plan(&self, path: Option<&Path>, remove: bool) -> Result<HostsPlan> {
+        let mut desired = Vec::new();
+        if !remove {
+            let resolves = label_resolves_to_loopback("stackyard.localhost");
+            for row in Store::open(&self.data_dir)?.list_publications()? {
+                if row.host.ends_with(".test") || (row.host.ends_with(".localhost") && !resolves) {
+                    desired.push(row.host);
+                }
+            }
+        }
+        HostsPlan::preview(path, &desired)
+    }
+
+    fn certificate_plan(&self, directory: Option<&Path>, remove: bool) -> Result<CertificatePlan> {
+        CertificatePlan::preview(&self.cert_dir().join("ca.pem"), directory, remove)
+    }
+
+    fn record_certificate_change(&self, directory: Option<&Path>, remove: bool) -> Result<Outcome> {
+        if let Some(directory) = directory {
+            let event = if remove {
+                "trust_remove"
+            } else {
+                "trust_install"
+            };
+            Store::open(&self.data_dir)?.record_event(event, &directory.display().to_string())?;
+        }
+        self.view()
+    }
+
     pub fn trust_install(&self, directory: &Path) -> Result<Outcome> {
         if !directory.is_dir() {
             return Err(Error::InvalidMessage(format!(
@@ -196,59 +298,18 @@ impl Front {
                 directory.display()
             )));
         }
-        let ca = self.ensure_ca()?;
-        fs::write(directory.join(TRUST_FILE), &ca.cert_pem)
-            .map_err(|source| Error::io("write trusted CA", source))?;
-        fs::write(
-            directory.join(format!("{TRUST_FILE}.fingerprint")),
-            fingerprint(&ca.cert_pem),
-        )
-        .map_err(|source| Error::io("write CA fingerprint", source))?;
-        Store::open(&self.data_dir)?
-            .record_event("trust_install", &directory.display().to_string())?;
-        self.view()
+        self.ensure_ca()?;
+        self.certificate_plan(Some(directory), false)?.apply()?;
+        self.record_certificate_change(Some(directory), false)
     }
 
     pub fn trust_remove(&self, directory: &Path) -> Result<Outcome> {
-        let ca_path = self.cert_dir().join("ca.pem");
-        let ca_pem = fs::read_to_string(&ca_path)
-            .map_err(|_| Error::InvalidMessage("there is no Stackyard CA to remove".to_string()))?;
-        let marker = directory.join(format!("{TRUST_FILE}.fingerprint"));
-        let found = fs::read_to_string(&marker).unwrap_or_default();
-        if found.trim() != fingerprint(&ca_pem) {
-            return Err(Error::InvalidMessage(
-                "refusing to remove a certificate Stackyard did not install in this directory"
-                    .to_string(),
-            ));
-        }
-        let _ = fs::remove_file(directory.join(TRUST_FILE));
-        let _ = fs::remove_file(marker);
-        Store::open(&self.data_dir)?
-            .record_event("trust_remove", &directory.display().to_string())?;
-        self.view()
+        self.certificate_plan(Some(directory), true)?.apply()?;
+        self.record_certificate_change(Some(directory), true)
     }
 
     pub fn write_hosts(&self, path: &Path) -> Result<Outcome> {
-        let existing = fs::read_to_string(path).unwrap_or_default();
-        let resolves = label_resolves_to_loopback("stackyard.localhost");
-        let mut entries = Vec::new();
-        for row in Store::open(&self.data_dir)?.list_publications()? {
-            let needs_line =
-                row.host.ends_with(".test") || (row.host.ends_with(".localhost") && !resolves);
-            if needs_line {
-                entries.push((row.host, "127.0.0.1".to_string()));
-            }
-        }
-        let borrowed: Vec<(&str, &str)> = entries
-            .iter()
-            .map(|(host, ip)| (host.as_str(), ip.as_str()))
-            .collect();
-        let merged = merge_hosts(&existing, &borrowed);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|source| Error::io("create hosts directory", source))?;
-        }
-        fs::write(path, merged).map_err(|source| Error::io("write hosts file", source))?;
+        self.hosts_plan(Some(path), false)?.apply()?;
         self.view()
     }
 
@@ -282,7 +343,7 @@ impl Front {
     }
 
     fn check_new_ports(&self, ports: &ListenPorts, current: &ListenPorts) -> Result<()> {
-        let active = self.running_pid()?.is_some() || self.orphan.lock().expect("orphan").is_some();
+        let active = self.active_pid()?.is_some();
         for port in [ports.http, ports.https] {
             if !active || (port != current.http && port != current.https) {
                 require_free(port)?;
@@ -315,8 +376,7 @@ impl Front {
             let _ = fs::remove_file(&candidate);
             return Err(err);
         }
-        let was_active =
-            self.running_pid()?.is_some() || self.orphan.lock().expect("orphan").is_some();
+        let was_active = self.active_pid()?.is_some();
         let had_live = live.is_file();
         if had_live {
             fs::copy(&live, &previous)
@@ -526,22 +586,29 @@ impl Front {
         }
     }
 
+    fn orphan_pid(&self) -> Option<u32> {
+        self.orphan
+            .lock()
+            .expect("orphan")
+            .as_ref()
+            .filter(|(pid, identity)| {
+                group::process_identity(*pid).as_deref() == Some(identity.as_str())
+            })
+            .map(|(pid, _)| *pid)
+    }
+
+    fn active_pid(&self) -> Result<Option<u32>> {
+        Ok(self.running_pid()?.or_else(|| self.orphan_pid()))
+    }
+
     fn view(&self) -> Result<Outcome> {
         let ports = self.ports()?;
         let store = Store::open(&self.data_dir)?;
         let running_pid = self.running_pid()?;
         let (state, pid) = if let Some(pid) = running_pid {
             ("running", Some(pid))
-        } else if let Some((pid, _)) =
-            self.orphan
-                .lock()
-                .expect("orphan")
-                .as_ref()
-                .filter(|(pid, identity)| {
-                    group::process_identity(*pid).as_deref() == Some(identity.as_str())
-                })
-        {
-            ("orphaned", Some(*pid))
+        } else if let Some(pid) = self.orphan_pid() {
+            ("orphaned", Some(pid))
         } else {
             ("stopped", None)
         };
@@ -836,28 +903,5 @@ fn syntax_ok(httpd: &Path, conf: &Path) -> Result<()> {
         Err(Error::InvalidMessage(format!(
             "Apache refused the new config, so the previous sites were left in place. {text}"
         )))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn marked_hosts_lines_round_trip_without_touching_other_names() {
-        let dir = stackyard_core::disposable_dir("hosts");
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("hosts");
-        fs::write(&path, "10.1.1.1 kept.example\n").unwrap();
-        let merged = merge_hosts(
-            &fs::read_to_string(&path).unwrap(),
-            &[("notes.test", "127.0.0.1")],
-        );
-        fs::write(&path, merged).unwrap();
-        let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("kept.example"));
-        assert!(text.contains("notes.test"));
-        assert!(text.contains(stackyard_core::HOSTS_MARK));
-        let _ = fs::remove_dir_all(dir);
     }
 }

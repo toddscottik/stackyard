@@ -983,6 +983,30 @@ pub async fn front_status() -> Result<FrontView, String> {
 }
 
 #[tauri::command]
+pub async fn preview_web_change(
+    change: stackyard_core::web_settings::Change,
+) -> Result<stackyard_core::web_settings::Review, String> {
+    match query(Command::PreviewWebChange { change }).await? {
+        Outcome::WebChangeReview { review } => Ok(review),
+        _ => Err("The engine did not return a Web settings preview.".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn apply_web_change(
+    change: stackyard_core::web_settings::Change,
+    revision: String,
+) -> Result<FrontView, String> {
+    front_view(
+        call_within(
+            Command::ApplyWebChange { change, revision },
+            Duration::from_secs(30),
+        )
+        .await?,
+    )
+}
+
+#[tauri::command]
 pub async fn publish_project(project_id: String) -> Result<FrontView, String> {
     front_view(
         call_within(

@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { api } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { api, type Front } from "../api";
 import { useAction } from "../useAction";
 import { useResource } from "../useResource";
+import { WebSettings } from "./WebSettings";
 
 async function loadSettings() {
   const [name, editor, background] = await Promise.all([
@@ -13,6 +14,49 @@ async function loadSettings() {
 }
 
 export function Settings({
+  desktop,
+  engineId,
+  front,
+  frontError,
+  onFront,
+  refreshFront,
+}: {
+  desktop: boolean;
+  engineId: number | null;
+  front: Front | null;
+  frontError: string;
+  onFront: (front: Front) => void;
+  refreshFront: () => void;
+}) {
+  const [tab, setTab] = useState("General");
+  const tabs = ["General", "Web"] as const;
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  return <>
+    <div className="workspace-tabs" role="tablist" aria-label="Settings sections">
+      {tabs.map((item, index) => (
+        <button key={item} id={`settings-tab-${item}`} ref={(button) => { buttons.current[index] = button; }}
+          type="button" role="tab" aria-selected={tab === item} aria-controls={`settings-panel-${item}`}
+          tabIndex={tab === item ? 0 : -1} onClick={() => setTab(item)}
+          onKeyDown={(event) => {
+            const keys: Record<string, number> = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 };
+            const target = keys[event.key];
+            if (target === undefined) return;
+            event.preventDefault();
+            setTab(tabs[target]);
+            buttons.current[target]?.focus();
+          }}>{item}</button>
+      ))}
+    </div>
+    <div id="settings-panel-General" role="tabpanel" aria-labelledby="settings-tab-General" hidden={tab !== "General"}>
+      <GeneralSettings desktop={desktop} engineId={engineId} />
+    </div>
+    <div id="settings-panel-Web" role="tabpanel" aria-labelledby="settings-tab-Web" hidden={tab !== "Web"}>
+      <WebSettings key={engineId} enabled={desktop} front={front} frontError={frontError} onFront={onFront} refreshFront={refreshFront} />
+    </div>
+  </>;
+}
+
+function GeneralSettings({
   desktop,
   engineId,
 }: {

@@ -971,6 +971,7 @@ fn print_help() {
 
 fn print_outcome(outcome: &Outcome) {
     match outcome {
+        Outcome::WebChangeReview { review } => create_cli::print_json(review),
         Outcome::ConfigInspection { inspection } => create_cli::print_json(inspection),
         Outcome::ConfigReview { review } => create_cli::print_json(review),
         Outcome::SiteInspection { inspection } => create_cli::print_json(inspection),

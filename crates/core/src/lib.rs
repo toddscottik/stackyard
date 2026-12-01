@@ -32,13 +32,14 @@ pub mod scopes;
 mod store;
 mod transport;
 mod updates;
+pub mod web_settings;
 
 pub use apache::{
     accept_listen_port, create_ca, default_host, fingerprint, free_high_ports, issue_leaf,
-    label_resolves_to_loopback, merge_hosts, module_directory, os_trust_command,
-    parse_apache_version, port_is_free, quote, render_httpd, require_free, site_root, upstream_for,
-    validate_host, HttpdSpec, ListenPorts, Material, Upstream, VirtualSite, DEFAULT_HTTPS_PORT,
-    DEFAULT_HTTP_PORT, HOSTS_MARK, RESTART_IMPACT, TRUST_FILE,
+    label_resolves_to_loopback, module_directory, parse_apache_version, port_is_free, quote,
+    render_httpd, require_free, site_root, upstream_for, validate_host, HttpdSpec, ListenPorts,
+    Material, Upstream, VirtualSite, DEFAULT_HTTPS_PORT, DEFAULT_HTTP_PORT, HOSTS_MARK,
+    RESTART_IMPACT, TRUST_FILE,
 };
 pub use catalog::{catalog_for_host, current_target, find_package, CatalogPackage};
 pub use client::{ensure_engine, roundtrip, roundtrip_within};

@@ -1,0 +1,272 @@
+import { useState, type ReactNode } from "react";
+import { api, type Front, type WebChange, type WebReview } from "../api";
+import { useAction } from "../useAction";
+import "./webSettings.css";
+
+type UpdateFront = (front: Front) => void;
+type PortPair = { http: string; https: string };
+
+function useWebReview(onFront: UpdateFront) {
+  const { states, run } = useAction();
+  const [review, setReview] = useState<WebReview | null>(null);
+  const [message, setMessage] = useState("");
+  const [showError, setShowError] = useState(false);
+  const action = states.change;
+  function clear() {
+    setReview(null);
+    setMessage("");
+    setShowError(false);
+  }
+  function preview(change: WebChange) {
+    clear();
+    setShowError(true);
+    void run("change", async () => setReview(await api.previewWebChange(change)));
+  }
+  function apply(change: WebChange, success: string, after?: () => void) {
+    if (!review) return;
+    setShowError(true);
+    void run("change", async () => {
+      onFront(await api.applyWebChange(change, review.revision));
+      setReview(null);
+      setMessage(success);
+      after?.();
+    });
+  }
+  return { review, message, pending: action?.pending, error: showError ? action?.error : "", clear, preview, apply };
+}
+
+function OperationStatus({ operation }: { operation: ReturnType<typeof useWebReview> }) {
+  return <>
+    {operation.pending ? <p className="hint" role="status">Working…</p> : null}
+    {operation.message ? <p className="web-success" role="status">{operation.message}</p> : null}
+    {operation.error ? <p className="action-error" role="alert">{operation.error}</p> : null}
+  </>;
+}
+
+function ReviewBox({ title, children }: { title: string; children: ReactNode }) {
+  return <section className="web-review" aria-label={title}>
+    <h3>{title}</h3>
+    {children}
+  </section>;
+}
+
+function Ports({ front, enabled, onFront }: { front: Front | null; enabled: boolean; onFront: UpdateFront }) {
+  const operation = useWebReview(onFront);
+  const active = { http: String(front?.httpPort ?? ""), https: String(front?.httpsPort ?? "") };
+  const [draft, setDraft] = useState<PortPair | null>(null);
+  const [previous, setPrevious] = useState<PortPair | null>(null);
+  const next = draft ?? active;
+  const changed = next.http !== active.http || next.https !== active.https;
+  const change: WebChange = { kind: "ports", httpPort: Number(next.http), httpsPort: Number(next.https) };
+  const detail = operation.review?.detail;
+  const review = detail?.kind === "ports" ? detail : null;
+  const busy = !enabled || !front || operation.pending;
+  const validInput = (port: string) => /^[0-9]{1,5}$/.test(port) && Number(port) <= 65535;
+  const currentReview = review && front?.httpPort === review.currentHttpPort && front.httpsPort === review.currentHttpsPort;
+
+  return <section className="web-ports" aria-labelledby="front-ports-heading">
+    <header className="web-ports-header">
+      <div>
+        <h2 id="front-ports-heading">Apache front ports</h2>
+        <p className="hint">Published sites share these HTTP and HTTPS listeners on loopback.</p>
+      </div>
+      {front ? <span className="web-site-count">{front.sites.length} {front.sites.length === 1 ? "published site" : "published sites"}</span> : null}
+    </header>
+    <div className="web-port-grid">
+      {(["http", "https"] as const).map((protocol) => (
+        <div className="web-port" key={protocol}>
+          <div className="web-current-port">
+            <span>{protocol.toUpperCase()}</span>
+            <strong className="mono">{active[protocol] || "—"}</strong>
+          </div>
+          <div className="field">
+            <label htmlFor={"front-port-" + protocol}>New {protocol.toUpperCase()} port</label>
+            <input id={"front-port-" + protocol} className="input mono" inputMode="numeric" maxLength={5}
+              value={next[protocol]} disabled={busy} onChange={(event) => {
+                operation.clear();
+                setDraft({ ...next, [protocol]: event.target.value });
+              }} />
+          </div>
+        </div>
+      ))}
+    </div>
+    <div className="row web-actions">
+      <button type="button" className="btn primary" onClick={() => operation.preview(change)}
+        disabled={busy || !changed || !validInput(next.http) || !validInput(next.https)}>Preview port change</button>
+      {previous ? <button type="button" className="btn" disabled={busy} onClick={() => {
+        setDraft(previous);
+        operation.clear();
+      }}>Use previous ports</button> : null}
+    </div>
+    {review ? <ReviewBox title="Port change preview">
+      <p className="mono">HTTP {review.currentHttpPort} → {review.httpPort} · HTTPS {review.currentHttpsPort} → {review.httpsPort}</p>
+      <p>{review.reload
+        ? "Apache restarts to use the new ports. Active requests may be interrupted."
+        : "The next Apache start will use the new ports."}
+        {review.siteCount > 0 ? " Published site URLs will change." : ""}</p>
+      {!currentReview ? <p className="action-error" role="status">The current ports changed. Preview again.</p> : null}
+      <button type="button" className="btn primary" disabled={busy || !currentReview}
+        onClick={() => operation.apply(change, "Ports updated.", () => {
+          setPrevious({ http: String(review.currentHttpPort), https: String(review.currentHttpsPort) });
+          setDraft(null);
+        })}>Apply port change</button>
+    </ReviewBox> : null}
+    <OperationStatus operation={operation} />
+  </section>;
+}
+
+function FileControls({ enabled, remove, onOperation, copy, onCopy, selected, choose, copyLabel, systemLabel, operations, pickerLabel }: {
+  enabled: boolean;
+  remove: boolean;
+  onOperation: (remove: boolean) => void;
+  copy: boolean;
+  onCopy: (copy: boolean) => void;
+  selected: string | null;
+  choose: () => void;
+  copyLabel: string;
+  systemLabel: string;
+  operations: readonly [string, string];
+  pickerLabel: string;
+}) {
+  return <>
+    <div className="web-controls">
+      <label className="field">Destination
+        <select className="input" value={copy ? "copy" : "system"}
+          disabled={!enabled} onChange={(event) => onCopy(event.target.value === "copy")}>
+          <option value="system">{systemLabel}</option>
+          <option value="copy">{copyLabel}</option>
+        </select>
+      </label>
+      <label className="field">Operation
+        <select className="input" value={remove ? "remove" : "add"}
+          disabled={!enabled} onChange={(event) => onOperation(event.target.value === "remove")}>
+          <option value="add">{operations[0]}</option>
+          <option value="remove">{operations[1]}</option>
+        </select>
+      </label>
+    </div>
+    {copy ? <div className="web-destination">
+      <button type="button" className="btn" disabled={!enabled} onClick={choose}>{pickerLabel}</button>
+      {selected ? <p className="hint mono">{selected}</p> : null}
+    </div> : null}
+  </>;
+}
+
+function useFileReview(pick: () => Promise<string | null>, onFront: UpdateFront) {
+  const operation = useWebReview(onFront);
+  const picker = useAction();
+  const [copy, setCopy] = useState(false);
+  const [remove, setRemove] = useState(false);
+  const [path, setPath] = useState<string | null>(null);
+  return {
+    operation, copy, remove, path,
+    controls: {
+      copy, remove, selected: path,
+      onCopy: (value: boolean) => { setCopy(value); operation.clear(); },
+      onOperation: (value: boolean) => { setRemove(value); operation.clear(); },
+      choose: () => void picker.run("pick", async () => {
+        const chosen = await pick();
+        if (chosen) {
+          setPath(chosen);
+          operation.clear();
+        }
+      }),
+    },
+    pickerError: copy ? picker.states.pick?.error : "",
+    busy: operation.pending || picker.states.pick?.pending,
+  };
+}
+
+function Hosts({ enabled, onFront }: { enabled: boolean; onFront: UpdateFront }) {
+  const file = useFileReview(api.pickHostsFile, onFront);
+  const change: WebChange = { kind: "hosts", path: file.copy ? file.path : null, remove: file.remove };
+  const detail = file.operation.review?.detail;
+  const review = detail?.kind === "hosts" ? detail : null;
+  const changes = Boolean(review && (review.added.length > 0 || review.removed.length > 0));
+
+  return <section className="web-file" aria-labelledby="web-hosts-heading">
+    <h2 id="web-hosts-heading">Hosts entries</h2>
+    <p className="hint">Map published names that need a hosts entry to 127.0.0.1.</p>
+    <FileControls {...file.controls} enabled={enabled && !file.busy} systemLabel="System hosts file"
+      copyLabel="Hosts file copy" operations={["Sync site names", "Remove entries"]} pickerLabel="Choose file…" />
+    <button type="button" className="btn" disabled={!enabled || file.busy || (file.copy && !file.path)}
+      onClick={() => file.operation.preview(change)}>Preview hosts entries</button>
+    {file.pickerError ? <p className="action-error" role="alert">{file.pickerError}</p> : null}
+    {review ? <ReviewBox title="Hosts preview">
+      <p className="mono path">{review.path}</p>
+      {review.conflicts.length ? <p className="action-error">Existing non-loopback entries were kept for {review.conflicts.join(", ")}.</p> : null}
+      {review.removed.length ? <><p>Remove these lines</p><pre>{review.removed.join("\n")}</pre></> : null}
+      {review.added.length ? <><p>Add these lines</p><pre>{review.added.join("\n")}</pre></> : null}
+      {!changes ? <p>No hosts changes needed.</p> : review.system ? <p>Open this file in an editor with system permission and apply the lines above. To undo the mappings, choose “Remove entries” and preview the Stackyard lines to remove.</p> :
+        <button type="button" className="btn primary" disabled={!enabled || file.busy}
+          onClick={() => file.operation.apply(change, "Hosts file updated.")}>Apply to hosts copy</button>}
+    </ReviewBox> : null}
+    <OperationStatus operation={file.operation} />
+  </section>;
+}
+
+function Certificate({ enabled, onFront }: { enabled: boolean; onFront: UpdateFront }) {
+  const file = useFileReview(api.pickCertificateDirectory, onFront);
+  const change: WebChange = { kind: "certificate", directory: file.copy ? file.path : null, remove: file.remove };
+  const detail = file.operation.review?.detail;
+  const review = detail?.kind === "certificate" ? detail : null;
+  const windows = /Windows/i.test(navigator.userAgent);
+  const manager = windows ? "Certificate Manager (certmgr.msc)" : "Keychain Access";
+  const store = windows ? "Current User → Trusted Root Certification Authorities" : "login keychain";
+  const fingerprint = windows ? review?.thumbprint : review?.sha256.match(/.{2}/g)?.join(":");
+  const identity = windows ? "Thumbprint" : "SHA-256 fingerprint";
+
+  return <section className="web-file" aria-labelledby="web-certificate-heading">
+    <h2 id="web-certificate-heading">Local HTTPS certificate</h2>
+    <p className="hint">Trust the Stackyard CA for your user, or copy the public certificate to a test folder.</p>
+    <FileControls {...file.controls} enabled={enabled && !file.busy} systemLabel="User trust store"
+      copyLabel="Test folder" operations={["Install certificate", "Remove certificate"]} pickerLabel="Choose folder…" />
+    <button type="button" className="btn" disabled={!enabled || file.busy || (file.copy && !file.path)}
+      onClick={() => file.operation.preview(change)}>Preview certificate</button>
+    {file.pickerError ? <p className="action-error" role="alert">{file.pickerError}</p> : null}
+    {review ? <ReviewBox title={review.remove ? "Certificate removal preview" : "Certificate installation preview"}>
+      <p>Public certificate</p>
+      <p className="path mono">{review.caPath}</p>
+      <p>{identity}</p>
+      <p className="path mono">{fingerprint}</p>
+      {review.directory ? <>
+        <p>Folder copies are for testing. Browser trust is managed in the operating system.</p>
+        {review.changedFiles.length ? <>
+          <pre>{review.changedFiles.join("\n")}</pre>
+          <button type="button" className="btn primary" disabled={!enabled || file.busy}
+            onClick={() => file.operation.apply(change, review.remove ? "Certificate copy removed." : "Certificate copied.")}>
+            {review.remove ? "Remove certificate copy" : "Copy certificate"}
+          </button>
+        </> : <p>{review.remove ? "There is no Stackyard certificate copy in this folder." : "This folder already has the verified Stackyard copy."}</p>}
+      </> : <>
+        <p>Open {manager} and select {store}.</p>
+        {review.remove
+          ? <p>Open the Stackyard CA entry, verify its {identity.toLowerCase()} above, then remove that certificate.</p>
+          : windows
+            ? <p>Inspect the public certificate and verify its thumbprint before importing it into this store.</p>
+            : <p>Import the public certificate above and open it. Verify the SHA-256 fingerprint, then set Secure Sockets Layer (SSL) to Always Trust.</p>}
+      </>}
+    </ReviewBox> : null}
+    <OperationStatus operation={file.operation} />
+  </section>;
+}
+
+export function WebSettings({ enabled, front, frontError, onFront, refreshFront }: {
+  enabled: boolean;
+  front: Front | null;
+  frontError: string;
+  onFront: UpdateFront;
+  refreshFront: () => void;
+}) {
+  return <div className="web-settings">
+    {enabled && frontError ? <div className="notice" role="alert">
+      <span>Could not load Apache status. {frontError}</span>
+      <button type="button" className="btn" onClick={refreshFront}>Retry</button>
+    </div> : enabled && !front ? <p className="hint" role="status">Loading Apache status…</p> : null}
+    <Ports front={front} enabled={enabled} onFront={onFront} />
+    <div className="web-files">
+      <Hosts enabled={enabled} onFront={onFront} />
+      <Certificate enabled={enabled} onFront={onFront} />
+    </div>
+  </div>;
+}

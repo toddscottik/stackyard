@@ -255,6 +255,13 @@ pub enum Command {
         http_port: u16,
         https_port: u16,
     },
+    PreviewWebChange {
+        change: crate::web_settings::Change,
+    },
+    ApplyWebChange {
+        change: crate::web_settings::Change,
+        revision: String,
+    },
     TrustInstall {
         directory: String,
     },
@@ -399,6 +406,9 @@ pub struct Response {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Outcome {
+    WebChangeReview {
+        review: crate::web_settings::Review,
+    },
     ProjectPreview {
         preview: crate::preview::ProjectPreview,
     },

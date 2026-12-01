@@ -676,6 +676,8 @@ async fn dispatch(
             http_port,
             https_port,
         } => front.set_ports(*http_port, *https_port),
+        Command::PreviewWebChange { change } => front.preview_web_change(change),
+        Command::ApplyWebChange { change, revision } => front.apply_web_change(change, revision),
         Command::TrustInstall { directory } => front.trust_install(Path::new(directory)),
         Command::TrustRemove { directory } => front.trust_remove(Path::new(directory)),
         Command::WriteHosts { path } => front.write_hosts(Path::new(path)),

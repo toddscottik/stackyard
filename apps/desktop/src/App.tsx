@@ -49,7 +49,7 @@ export function App() {
   const packages = useResource(api.packages, { enabled, identity: engineId });
   const componentUses = useResource(api.packageUses, { enabled: enabled && section === "components", identity: engineId });
   const catalog = useResource(api.catalog, { enabled, identity: engineId });
-  const front = useResource(api.front, { enabled, identity: engineId, pollMs: section === "projects" ? 3000 : 0 });
+  const front = useResource(api.front, { enabled, identity: engineId, pollMs: section === "projects" || section === "settings" ? 3000 : 0 });
   const databases = useResource(api.databases, {
     enabled, identity: engineId, pollMs: section === "databases" || section === "projects" ? 3000 : 0,
   });
@@ -157,7 +157,8 @@ export function App() {
       </div>
       {section === "activity" ? <Activity controller={activity} /> : null}
       <div hidden={section !== "settings"}>
-        <Settings desktop={enabled} engineId={engineId} />
+        <Settings desktop={enabled} engineId={engineId} front={front.error ? null : front.value ?? null}
+          frontError={front.error} onFront={(value) => front.update(() => value)} refreshFront={front.refresh} />
       </div>
     </Shell>
   );
