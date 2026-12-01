@@ -73,6 +73,24 @@
   margin-bottom: 12px;
 }
 
+.project-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.project-actions .field {
+  min-width: min(160px, 100%);
+}
+
+.project-actions .hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 .project-panel-heading h3,
 .project-panel > h3 {
   margin: 0;

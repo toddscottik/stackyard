@@ -268,9 +268,12 @@ function Overview({ project, packages, enabled, refreshProjects }: Pick<Workspac
   const { states, run } = useAction();
   const roles = [...new Set(project.services.map((item) => item.runtime).filter(Boolean))];
   const running = project.services.filter((service) => service.state === "running").length;
-  function open(action: string, serviceId = "") {
-    void run("open", () => api.openProject(project.id, action, serviceId));
-  }
+  const scopeKey = `project-action-scope.${project.id}`;
+  const [scopeId, setScopeId] = useState(() => recalled(scopeKey) ?? project.scopes[0]?.id ?? "");
+  const scope = project.scopes.find((item) => item.id === scopeId);
+  const runtime = scope?.selections.find((item) => item.role === scope.runtime);
+  const busy = !enabled || states.open?.pending;
+  const actions = [["folder", "Open folder"], ["editor", "Open editor"], ["terminal", "Open terminal"]] as const;
   return (
     <div className={roles.length ? "project-overview with-runtimes" : "project-overview"}>
       <section className="project-panel" aria-labelledby="project-services-heading">
@@ -279,14 +282,7 @@ function Overview({ project, packages, enabled, refreshProjects }: Pick<Workspac
             <h3 id="project-services-heading">Services</h3>
             {project.services.length > 0 && <p className="hint">{running} of {project.services.length} running</p>}
           </div>
-          <div className="project-navigation">
-            {["folder", "editor", "shell"].map((action) => (
-              <button key={action} type="button" className="btn" disabled={!enabled || states.open?.pending}
-                onClick={() => open(action)}>Open {action}</button>
-            ))}
-          </div>
         </header>
-        {states.open?.error && <p role="alert" className="action-error">{states.open.error}</p>}
         {project.services.length === 0 ? <p className="empty">This project has no services.</p> :
           <table className="project-table project-services" aria-labelledby="project-services-heading">
             <thead><tr><th scope="col">Service</th><th scope="col">Loopback address</th><th scope="col">Status</th></tr></thead>
@@ -301,13 +297,33 @@ function Overview({ project, packages, enabled, refreshProjects }: Pick<Workspac
                 </th>
                 <td className="mono">{service.endpoint?.protocol === "http" && service.endpoint.resolvedPort ?
                   <button type="button" className="project-endpoint" aria-label={`Open URL for ${service.id} at ${address}`}
-                    disabled={!enabled || states.open?.pending} onClick={() => open("url", service.id)}>{address}</button> : (address || "—")}</td>
+                    disabled={busy} onClick={() => void run("open", () => api.openProject(project.id, "url", service.id))}>{address}</button> : (address || "—")}</td>
                 <td><span className={pill(service.state)}>{service.state}</span>
                   {service.pid != null && <span className="project-table-note mono">PID {service.pid}</span>}
                 </td>
               </tr>;
             })}</tbody>
           </table>}
+        <div className="project-actions" aria-label="Desktop actions" role="group">
+          {project.scopes.length > 0 && <label className="field">
+            Action scope
+            <select className="input" value={scope?.id ?? ""} disabled={states.open?.pending}
+              onChange={(event) => {
+                setScopeId(event.target.value);
+                remember(scopeKey, event.target.value);
+              }}>
+              <option value="">Project root</option>
+              {project.scopes.map((item) => <option key={item.id} value={item.id}>{item.id} · {item.runtime}</option>)}
+            </select>
+          </label>}
+          <div className="project-navigation">
+            {actions.map(([action, label]) => <button key={action} type="button" className="btn" disabled={busy}
+              onClick={() => void run("open", () => api.openProject(project.id, action, "", scope?.id))}>{label}</button>)}
+          </div>
+          {scope && <p className="hint"><span className="mono">{scope.directory}</span>
+            {runtime ? ` · ${runtime.role} ${runtime.version}` : " · Select a runtime for this scope to open its terminal."}</p>}
+        </div>
+        {states.open?.error && <p role="alert" className="action-error">{states.open.error}</p>}
       </section>
       {roles.length > 0 && <section className="project-panel" aria-labelledby="project-runtime-heading">
         <h3 id="project-runtime-heading">Runtimes</h3>

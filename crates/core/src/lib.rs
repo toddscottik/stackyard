@@ -26,6 +26,7 @@ pub mod php;
 pub mod php_project;
 pub mod preview;
 mod project;
+pub mod project_actions;
 mod protocol;
 pub mod recipes;
 pub mod scopes;

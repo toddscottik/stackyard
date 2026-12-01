@@ -1,4 +1,5 @@
 //! Disposable scope acceptance. Native gates require previously verified artifacts.
+use stackyard_core::project_actions::{Action, Target};
 use stackyard_core::scopes::*;
 use stackyard_core::{DepAction, DepRequest, PackageRecord, RuntimeRole, Store, Toolchain};
 use std::fs;
@@ -370,6 +371,90 @@ async fn running_scopes(data: &Path) -> stackyard_core::ProjectView {
     }
 }
 
+async fn desktop_target(
+    data: &Path,
+    action: Action,
+    scope: Option<&str>,
+) -> stackyard_core::Result<Target> {
+    match stackyard_core::roundtrip(
+        data,
+        stackyard_core::Command::ResolveProjectAction {
+            project_id: "mixed".into(),
+            scope_id: scope.map(str::to_string),
+            action,
+        },
+    )
+    .await?
+    {
+        stackyard_core::Outcome::ProjectAction { target } => Ok(target),
+        other => panic!("unexpected project action reply: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn desktop_actions_resolve_safe_folders_and_keep_manifest_repair_available() {
+    let f = Fixture::new(MIXED);
+    f.import();
+    let _engine = RunningEngine::start(&f.data).await;
+    let expected = stackyard_core::plain_path(f.root.join("api").canonicalize().unwrap());
+    let folder = desktop_target(&f.data, Action::Folder, Some("backend"))
+        .await
+        .unwrap();
+    assert_eq!(folder.directory, expected);
+    assert!(folder.env.is_empty());
+    let editor = desktop_target(&f.data, Action::Editor, Some("backend"))
+        .await
+        .unwrap();
+    assert_eq!(editor.directory, expected);
+    assert!(editor.editor.is_some());
+    assert!(desktop_target(&f.data, Action::Terminal, Some("backend"))
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("Select a python runtime"));
+    assert!(desktop_target(&f.data, Action::Folder, Some("missing"))
+        .await
+        .is_err());
+    let logs = desktop_target(&f.data, Action::LogFolder, None)
+        .await
+        .unwrap();
+    assert_eq!(logs.directory, f.data.join("logs/mixed"));
+    assert!(logs.directory.is_dir());
+    let preserved = logs.directory.join("web.log");
+    fs::write(&preserved, "kept log contents").unwrap();
+    desktop_target(&f.data, Action::LogFolder, None)
+        .await
+        .unwrap();
+    assert_eq!(fs::read_to_string(&preserved).unwrap(), "kept log contents");
+
+    #[cfg(unix)]
+    {
+        let outside_logs = f.data.join("test-redirect");
+        fs::create_dir(&outside_logs).unwrap();
+        fs::rename(&logs.directory, f.data.join("original-logs")).unwrap();
+        std::os::unix::fs::symlink(&outside_logs, &logs.directory).unwrap();
+        assert!(desktop_target(&f.data, Action::LogFolder, None)
+            .await
+            .is_err());
+        let other_project = f.data.join("other-project");
+        fs::create_dir(&other_project).unwrap();
+        fs::remove_dir(f.root.join("api")).unwrap();
+        std::os::unix::fs::symlink(&other_project, f.root.join("api")).unwrap();
+        assert!(desktop_target(&f.data, Action::Folder, Some("backend"))
+            .await
+            .is_err());
+    }
+    fs::write(f.root.join("stackyard.toml"), "invalid = [").unwrap();
+    let repair = desktop_target(&f.data, Action::Editor, None).await.unwrap();
+    assert_eq!(
+        repair.directory,
+        stackyard_core::plain_path(f.root.canonicalize().unwrap())
+    );
+    assert!(desktop_target(&f.data, Action::Editor, Some("backend"))
+        .await
+        .is_err());
+}
+
 #[tokio::test]
 async fn native_pnpm_pip_scopes_install_and_launch_independently() {
     let (Some(node), Some(pnpm), Some(python)) = (
@@ -450,6 +535,56 @@ async fn native_pnpm_pip_scopes_install_and_launch_independently() {
     let backend_env = scope_environment_dir(&f.data, "mixed", "backend", 2);
     assert!(stackyard_core::venv_python(&backend_env).is_file());
     assert!(!f.root.join("api/.venv").exists());
+    for (scope, cwd, executable) in [
+        ("frontend", f.root.join("web"), node.clone()),
+        (
+            "backend",
+            f.root.join("api"),
+            stackyard_core::venv_python(&backend_env),
+        ),
+    ] {
+        let target = desktop_target(&f.data, Action::Terminal, Some(scope))
+            .await
+            .unwrap();
+        let env: std::collections::BTreeMap<_, _> = target.env.iter().cloned().collect();
+        assert_eq!(
+            target.directory,
+            stackyard_core::plain_path(cwd.canonicalize().unwrap())
+        );
+        assert_eq!(env["STACKYARD_SCOPE"], scope);
+        assert_eq!(env["STACKYARD_RUNTIME"], executable.display().to_string());
+        assert_eq!(
+            std::env::split_paths(&env["PATH"]).next().as_deref(),
+            executable.parent()
+        );
+        assert!(!env.contains_key("STACKYARD_SERVICE"));
+        assert!(!env.contains_key("PORT"));
+        if scope == "backend" {
+            assert_eq!(env["VIRTUAL_ENV"], backend_env.display().to_string());
+            let child = Command::new(executable)
+                .args([
+                    "-c",
+                    "import scope_local_python; print(scope_local_python.VALUE)",
+                ])
+                .current_dir(target.directory)
+                .envs(target.env)
+                .output()
+                .unwrap();
+            assert!(
+                child.status.success(),
+                "{}",
+                String::from_utf8_lossy(&child.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&child.stdout).trim(),
+                "scope-python-ok"
+            );
+        } else {
+            assert!(std::env::split_paths(&env["PATH"])
+                .any(|entry| Some(entry.as_path()) == pnpm.parent()));
+            assert!(!env.contains_key("VIRTUAL_ENV"));
+        }
+    }
     for service in &manifest.services {
         let launch =
             stackyard_core::service_launch(&f.data, &project, service, 0, &service.command)

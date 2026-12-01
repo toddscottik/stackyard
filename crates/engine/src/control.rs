@@ -222,6 +222,7 @@ fn run_dependency(
     cancel: &AtomicBool,
     progress: &dyn Fn(&str),
 ) -> Result<String> {
+    stackyard_core::project_actions::require_unprivileged()?;
     let DepRequest {
         action,
         scope,

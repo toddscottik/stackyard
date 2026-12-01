@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use stackyard_core::project_actions::{Action, Target, RESET_ENV};
+
 pub fn quit_stops_projects(background_mode: Option<&str>) -> bool {
     background_mode != Some("on")
 }
@@ -61,36 +63,14 @@ pub fn accept_editor(raw: &str) -> Result<String, String> {
     Ok(value.to_string())
 }
 
-pub fn shell_program(root: &Path) -> (String, Vec<String>) {
-    if cfg!(windows) {
-        (
-            "cmd.exe".to_string(),
-            vec!["/D".to_string(), "/K".to_string()],
-        )
-    } else if cfg!(target_os = "macos") {
-        (
-            "open".to_string(),
-            vec![
-                "-a".to_string(),
-                "Terminal".to_string(),
-                root.display().to_string(),
-            ],
-        )
-    } else if Path::new("/usr/bin/gnome-terminal").is_file() {
-        (
-            "gnome-terminal".to_string(),
-            vec![format!("--working-directory={}", root.display())],
-        )
-    } else {
-        ("x-terminal-emulator".to_string(), Vec::new())
-    }
-}
-
 pub fn folder_program(path: &Path) -> (String, Vec<String>) {
     if cfg!(windows) {
         ("explorer".to_string(), vec![path.display().to_string()])
     } else if cfg!(target_os = "macos") {
-        ("open".to_string(), vec![path.display().to_string()])
+        (
+            "/usr/bin/open".to_string(),
+            vec![path.display().to_string()],
+        )
     } else {
         ("xdg-open".to_string(), vec![path.display().to_string()])
     }
@@ -102,10 +82,22 @@ pub fn spawn_detached(program: &str, args: &[String], cwd: Option<&Path>) -> Res
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
-    let child = command.spawn().map_err(|err| {
+    spawn_background(command)
+}
+
+pub fn apply_target(command: &mut Command, target: &Target) {
+    command.current_dir(&target.directory);
+    for key in RESET_ENV {
+        command.env_remove(key);
+    }
+    command.envs(target.env.iter().map(|(key, value)| (key, value)));
+}
+
+pub fn spawn_background(mut command: Command) -> Result<(), String> {
+    let child = command.spawn().map_err(|error| {
         format!(
-            "could not start {program} for {}: {err}",
-            cwd.unwrap_or(Path::new(program)).display()
+            "Could not start {}: {error}",
+            command.get_program().to_string_lossy()
         )
     })?;
     std::thread::spawn(move || {
@@ -115,10 +107,76 @@ pub fn spawn_detached(program: &str, args: &[String], cwd: Option<&Path>) -> Res
     Ok(())
 }
 
-pub fn canonical_project_root(root: &str) -> Result<PathBuf, String> {
-    let path = PathBuf::from(root);
-    path.canonicalize()
-        .map_err(|err| format!("could not open {}: {err}", path.display()))
+pub fn open_target(action: Action, target: Target) -> Result<(), String> {
+    match action {
+        Action::Folder | Action::LogFolder => {
+            let (program, args) = folder_program(&target.directory);
+            spawn_detached(&program, &args, None)
+        }
+        Action::Editor | Action::Terminal => {
+            stackyard_core::project_actions::require_unprivileged()
+                .map_err(|error| error.to_string())?;
+            if action == Action::Terminal {
+                return crate::terminal::open_terminal(&target);
+            }
+            let editor = accept_editor(target.editor.as_deref().unwrap_or_default())?;
+            let program = editor_program(&editor)?;
+            let mut command = Command::new(program);
+            command.arg(&target.directory);
+            apply_target(&mut command, &target);
+            spawn_background(command)
+        }
+    }
+}
+
+fn editor_program(editor: &str) -> Result<PathBuf, String> {
+    let path = Path::new(editor);
+    if path.is_absolute() && editor_is_executable(path) {
+        return Ok(path.to_path_buf());
+    }
+    if path.components().count() == 1 {
+        let system_path = std::env::var_os("PATH").unwrap_or_default();
+        for dir in std::env::split_paths(&system_path).filter(|dir| dir.is_absolute()) {
+            let candidate = dir.join(path);
+            if editor_is_executable(&candidate) {
+                return Ok(candidate);
+            }
+            #[cfg(windows)]
+            {
+                let candidate = dir.join(format!("{editor}.exe"));
+                if editor_is_executable(&candidate) {
+                    return Ok(candidate);
+                }
+                if editor.eq_ignore_ascii_case("code") && dir.join("code.cmd").is_file() {
+                    if let Some(code) = dir
+                        .parent()
+                        .map(|parent| parent.join("Code.exe"))
+                        .filter(|path| path.is_file())
+                    {
+                        return Ok(code);
+                    }
+                }
+            }
+        }
+    }
+    Err(format!(
+        "Editor {editor:?} was not found. Set its executable path in Settings → General."
+    ))
+}
+
+#[cfg(unix)]
+fn editor_is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(windows)]
+fn editor_is_executable(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        && path.is_file()
 }
 
 #[cfg(test)]
@@ -156,21 +214,42 @@ mod tests {
         assert!(accept_site_url("https://user@notes.localhost:18443/").is_err());
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
-    fn shell_arguments_do_not_include_a_shell_string() {
-        let root = Path::new("/tmp/my projects");
-        let (program, args) = shell_program(root);
-        assert!(!program.contains(' '));
-        assert!(args.iter().all(|arg| !arg.contains('&')));
-        if cfg!(windows) {
-            assert_eq!(program, "cmd.exe");
-            assert_eq!(args, ["/D", "/K"]);
-        } else if cfg!(target_os = "macos") {
-            assert_eq!(program, "open");
-            assert!(args.iter().any(|arg| arg == "Terminal"));
-        } else {
-            assert!(program == "gnome-terminal" || program == "x-terminal-emulator");
+    fn editor_receives_a_single_scope_path_and_its_environment() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::{Duration, Instant};
+
+        let root = stackyard_core::disposable_dir("editor-action");
+        let scope = root.join("scope with spaces & symbols");
+        fs::create_dir_all(&scope).unwrap();
+        let scope = scope.canonicalize().unwrap();
+        let editor = root.join("test editor");
+        fs::write(
+            &editor,
+            "#!/bin/sh\nprintf '%s\\n' \"$#\" \"$1\" \"$PWD\" \"$STACKYARD_SCOPE\" > reply.tmp\n/bin/mv reply.tmp reply\n",
+        )
+        .unwrap();
+        fs::set_permissions(&editor, fs::Permissions::from_mode(0o700)).unwrap();
+        open_target(
+            Action::Editor,
+            Target {
+                directory: scope.clone(),
+                editor: Some(editor.display().to_string()),
+                env: vec![("STACKYARD_SCOPE".into(), "backend".into())],
+            },
+        )
+        .unwrap();
+        let reply = scope.join("reply");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !reply.is_file() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
         }
-        let _ = root;
+        assert_eq!(
+            fs::read_to_string(reply).unwrap(),
+            format!("1\n{}\n{}\nbackend\n", scope.display(), scope.display())
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 }

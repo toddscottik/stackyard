@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText, type Logs as LogChunk, type Service } from "../api";
+import { useAction } from "../useAction";
 
 const MAX_OUTPUT_CHARS = 160_000;
 const POLL_MS = 700;
@@ -19,6 +20,7 @@ export function Logs({
   const [paused, setPaused] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const { states, run } = useAction();
   const cursor = useRef<{ offset: number; generation: string | null }>({ offset: 0, generation: null });
   const inFlight = useRef(false);
   const pollVersion = useRef(0);
@@ -110,7 +112,10 @@ export function Logs({
         <button type="button" className="btn" disabled={!selection} onClick={() => setPaused((value) => !value)}>
           {paused ? "Resume following" : "Pause following"}
         </button>
+        <button type="button" className="btn" disabled={!enabled || states.folder?.pending}
+          onClick={() => void run("folder", () => api.openProject(projectId, "log_folder"))}>Open log folder</button>
       </div>
+      {states.folder?.error ? <p className="action-error" role="alert">{states.folder.error}</p> : null}
       <p className="hint">{selected ? `${selected.runtime || "service"} · ${selected.state}` : "Select a service to read its output."}{loading ? " · Updating…" : ""}</p>
       {text && <p className="hint">Application output can contain credentials. Review it before sharing.</p>}
       {error ? <p className="error" role="alert">Log read failed: {error}. Retrying…</p> : null}

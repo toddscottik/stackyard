@@ -202,6 +202,11 @@ pub enum Command {
         service_id: String,
         args: Vec<String>,
     },
+    ResolveProjectAction {
+        project_id: String,
+        scope_id: Option<String>,
+        action: crate::project_actions::Action,
+    },
     DepInstall {
         project_id: String,
         scope: String,
@@ -490,6 +495,9 @@ pub enum Outcome {
         text: String,
         generation: String,
         reset: bool,
+    },
+    ProjectAction {
+        target: crate::project_actions::Target,
     },
     Activity {
         operations: Vec<Outcome>,

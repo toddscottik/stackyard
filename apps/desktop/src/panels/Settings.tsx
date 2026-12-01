@@ -122,7 +122,7 @@ function GeneralSettings({
         <div className="settings-row">
           <div>
             <h2>Editor</h2>
-            <p className="hint">Open editor runs this program with the project folder. It is not a shell command.</p>
+            <p className="hint">Open editor passes the selected scope or project root to this executable.</p>
           </div>
           <div className="settings-panel">
             <div className="field">

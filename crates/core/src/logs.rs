@@ -209,10 +209,11 @@ pub fn log_tail_since(path: &Path, offset: u64, limit: usize) -> String {
 }
 
 pub fn service_log_path(data_dir: &Path, project_id: &str, service_id: &str) -> PathBuf {
-    data_dir
-        .join("logs")
-        .join(project_id)
-        .join(format!("{service_id}.log"))
+    project_log_dir(data_dir, project_id).join(format!("{service_id}.log"))
+}
+
+pub(crate) fn project_log_dir(data_dir: &Path, project_id: &str) -> PathBuf {
+    data_dir.join("logs").join(project_id)
 }
 
 fn read_open(mut file: File, offset: u64, limit: usize) -> Result<LogChunk> {

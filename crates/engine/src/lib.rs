@@ -598,6 +598,19 @@ async fn dispatch(
             service_id,
             args,
         } => control::start_exec(tasks, data_dir, project_id, service_id, args),
+        Command::ResolveProjectAction {
+            project_id,
+            scope_id,
+            action,
+        } => Ok(Outcome::ProjectAction {
+            target: stackyard_core::project_actions::resolve(
+                data_dir,
+                store,
+                project_id,
+                scope_id.as_deref(),
+                *action,
+            )?,
+        }),
         Command::DepInstall { project_id, scope } => {
             control::start_dependency(tasks, data_dir, project_id, DepAction::Install, None, scope)
         }

@@ -3,12 +3,12 @@ use std::path::PathBuf;
 use serde::Serialize;
 use std::time::Duration;
 
+use stackyard_core::project_actions::Action as ProjectAction;
 use stackyard_core::{default_data_dir, ensure_engine, roundtrip_within, Command, Outcome};
 use tauri::{AppHandle, Manager};
 
 use crate::open::{
-    accept_editor, accept_site_url, canonical_project_root, folder_program, loopback_url,
-    quit_stops_projects, shell_program, spawn_detached,
+    accept_site_url, loopback_url, open_target, quit_stops_projects, spawn_detached,
 };
 
 async fn engine_dir() -> Result<PathBuf, String> {
@@ -842,72 +842,55 @@ pub async fn open_project(
     project_id: String,
     action: String,
     service_id: String,
+    scope_id: Option<String>,
 ) -> Result<(), String> {
-    let status = call(Command::ProjectStatus {
-        project_id: project_id.clone(),
-    })
-    .await
-    .and_then(one_project);
-    let project = match status {
-        Ok(project) => project,
-        Err(error) if matches!(action.as_str(), "folder" | "editor" | "shell") => list_projects()
-            .await?
-            .into_iter()
-            .find(|project| project.id == project_id)
-            .ok_or(error)?,
-        Err(error) => return Err(error),
-    };
-    let root = canonical_project_root(&project.root)?;
-    match action.as_str() {
-        "folder" => {
-            let (program, args) = folder_program(&root);
-            spawn_detached(&program, &args, None)
+    if action == "url" {
+        let project = one_project(call(Command::ProjectStatus { project_id }).await?)?;
+        let service = project
+            .services
+            .iter()
+            .find(|service| service.id == service_id)
+            .ok_or_else(|| format!("service {service_id} was not found"))?;
+        if !service
+            .endpoint
+            .as_ref()
+            .is_some_and(|endpoint| endpoint.protocol == "http")
+        {
+            return Err("this service has no HTTP endpoint".into());
         }
-        "url" => {
-            let service = project
-                .services
-                .iter()
-                .find(|service| service.id == service_id)
-                .ok_or_else(|| format!("service {service_id} was not found"))?;
-            if !service
-                .endpoint
-                .as_ref()
-                .is_some_and(|e| e.protocol == "http")
-            {
-                return Err("this service has no HTTP endpoint".into());
-            }
-            let port = service
+        let url = loopback_url(
+            service
                 .port
-                .ok_or_else(|| "this service has no loopback port yet".to_string())?;
-            let url = loopback_url(port);
-            if cfg!(windows) {
-                spawn_detached("explorer", &[url], None)
-            } else if cfg!(target_os = "macos") {
-                spawn_detached("open", &[url], None)
-            } else {
-                spawn_detached("xdg-open", &[url], None)
-            }
-        }
-        "editor" => {
-            let saved = match call(Command::GetSetting {
-                key: "editor_command".to_string(),
-            })
-            .await?
-            {
-                Outcome::Setting { value, .. } => value.unwrap_or_default(),
-                other => return Err(format!("unexpected engine reply: {other:?}")),
-            };
-            let program = accept_editor(&saved)?;
-            spawn_detached(&program, &[root.display().to_string()], Some(&root))
-        }
-        "shell" => {
-            let (program, args) = shell_program(&root);
-            spawn_detached(&program, &args, Some(&root))
-        }
-        other => Err(format!(
-            "open action {other:?} is not folder, url, editor, or shell"
-        )),
+                .ok_or("this service has no loopback port yet")?,
+        );
+        let program = if cfg!(windows) {
+            "explorer"
+        } else if cfg!(target_os = "macos") {
+            "/usr/bin/open"
+        } else {
+            "xdg-open"
+        };
+        return spawn_detached(program, &[url], None);
     }
+    let action = match action.as_str() {
+        "folder" => ProjectAction::Folder,
+        "editor" => ProjectAction::Editor,
+        "terminal" | "shell" => ProjectAction::Terminal,
+        "log_folder" => ProjectAction::LogFolder,
+        _ => return Err(format!("Unknown project action {action:?}.")),
+    };
+    let Outcome::ProjectAction { target } = call(Command::ResolveProjectAction {
+        project_id,
+        scope_id,
+        action,
+    })
+    .await?
+    else {
+        return Err("The engine did not resolve the project action.".into());
+    };
+    tauri::async_runtime::spawn_blocking(move || open_target(action, target))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[derive(Serialize)]

@@ -143,6 +143,7 @@ export type Front = {
   resolvesLocalhost: boolean;
   sites: FrontSite[];
 };
+export type ProjectAction = "folder" | "editor" | "terminal" | "log_folder" | "url";
 export type WebChange =
   | { kind: "ports"; httpPort: number; httpsPort: number }
   | { kind: "hosts"; path: string | null; remove: boolean }
@@ -347,8 +348,8 @@ export const api = {
     invoke<Task>("start_dependency", { projectId, action, package: packageName, scope }),
   task: (operationId: string) => invoke<Task>("task_status", { operationId }),
   cancelTask: (operationId: string) => invoke<Task>("cancel_task", { operationId }),
-  openProject: (projectId: string, action: string, serviceId: string) =>
-    invoke<void>("open_project", { projectId, action, serviceId }),
+  openProject: (projectId: string, action: ProjectAction, serviceId = "", scopeId?: string) =>
+    invoke<void>("open_project", { projectId, action, serviceId, scopeId }),
   front: () => invoke<Front>("front_status"),
   previewWebChange: (change: WebChange) => invoke<WebReview>("preview_web_change", { change }),
   applyWebChange: (change: WebChange, revision: string) => invoke<Front>("apply_web_change", { change, revision }),

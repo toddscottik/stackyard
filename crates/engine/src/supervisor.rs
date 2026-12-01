@@ -102,6 +102,7 @@ impl Supervisor {
     }
 
     pub fn start(self: &Arc<Self>, project_id: &str) -> Result<ProjectView> {
+        stackyard_core::project_actions::require_unprivileged()?;
         let _operation = self.operation(project_id)?;
         if self.project_has_workers(project_id) {
             return Err(Error::ProjectBusy {
@@ -213,6 +214,7 @@ impl Supervisor {
     }
 
     pub fn restart(self: &Arc<Self>, project_id: &str) -> Result<ProjectView> {
+        stackyard_core::project_actions::require_unprivileged()?;
         self.stop(project_id)?;
         self.start(project_id)
     }

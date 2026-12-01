@@ -985,6 +985,7 @@ fn print_outcome(outcome: &Outcome) {
             }
         }
         Outcome::FollowLogs { text, .. } => print!("{text}"),
+        Outcome::ProjectAction { target } => println!("{}", target.directory.display()),
         Outcome::ProjectPreview { preview } => println!(
             "{}",
             serde_json::to_string_pretty(preview)

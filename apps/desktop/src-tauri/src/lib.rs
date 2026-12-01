@@ -2,6 +2,7 @@ mod clipboard;
 mod commands;
 mod folder;
 mod open;
+mod terminal;
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};

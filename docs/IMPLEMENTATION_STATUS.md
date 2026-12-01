@@ -33,7 +33,7 @@ Updated 1 December 2026 after Stage 15.1 implementation and macOS verification.
 | 12: Import applications and edit their configuration | Done on Windows. Read-only detection, checked configuration save, reload and stopped-project forget passed. Mac pending. | Repeat the desktop import checks on macOS 14.5 arm64 when available. |
 | 13: Unify components, dependencies and PHP extensions | Implemented through 13.4. Windows 13.1–13.3 desktop checks passed. Stage 13.4 browser workflows and native Mac Memcached CLI/engine checks passed. | Open 13.4 in the native desktop on Windows and macOS. Mac PHP, extension and managed Memcached catalog checks are pending. |
 | 14: Complete project database workflows | Implemented through 14.4. Native macOS PostgreSQL and SQLite checks include fresh-target restore and preservation of current data. | Stage 15.1 project Site workflow. Native MySQL and integrated desktop acceptance remain open. |
-| 15: Complete sites, HTTPS and desktop settings | Implemented through 15.2. Native macOS Apache served static, Node and Python routes and survived port changes and reversal. Disposable hosts and certificate copies passed reviewed apply and removal. | Stage 15.3 runtime-aware project desktop actions. Native PHP, Windows and OS/browser trust remain open. |
+| 15: Complete sites, HTTPS and desktop settings | Implemented through 15.3. Native macOS verified Apache port reversal, hosts and certificate copies, and scoped Node and Python environments for project desktop actions. | Stage 15.4 General, Web, Data and About settings. Native PHP, Windows and OS/browser trust remain open. |
 | 16: Finish desktop usability and failure recovery | Not started | All delivered workflows remain usable through keyboard, navigation, cancellation, engine reconnect and offline startup. |
 | 17: Accept the integrated app on Windows and macOS | Not started | A release-candidate acceptance report for Windows 10 x64 and the M1 Pro running macOS 14.5 arm64. |
 | 18: public release | Deferred; depends on 17 | Signing/notarization, distribution, updater, clean-machine release checks and license decisions |
@@ -292,4 +292,8 @@ The Site tab edits and saves a route independently of the published route. Publi
 
 ## Stage 15.2 coordinator handoff — 1 December 2026
 
-Settings → Web previews ports, system hosts entries, and the public HTTPS certificate. Stackyard applies reviewed port changes and file-copy edits. System hosts and current-user certificate trust use the operating system’s own controls. Stage 15.3 covers terminal, editor, project folder, and log folder actions. [Stage 15.2 evidence](evidence/S15-WEB.md)
+Settings → Web previews ports, system hosts entries, and the public HTTPS certificate. Stackyard applies reviewed port changes and file-copy edits. System hosts and current-user certificate trust use the operating system’s own controls. [Stage 15.2 evidence](evidence/S15-WEB.md)
+
+## Stage 15.3 coordinator handoff — 1 December 2026
+
+The Overview opens the folder, editor or terminal for a selected scope or the project root. Logs opens the engine-owned project log folder. Native macOS fixtures exercised the zsh launcher, selected Node and Python environments, and a configured editor executable. Stage 15.4 covers General, Web, Data and About settings. [Stage 15.3 evidence](evidence/S15-ACTIONS.md)

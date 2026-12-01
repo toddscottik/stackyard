@@ -40,6 +40,8 @@ Use the project’s **Site** tab to save an HTTP service, static directory, or P
 
 Open **Settings → Web** to preview and change Apache’s loopback ports. Review hosts entries before applying them to a file copy. The same page shows the lines for a system hosts edit and the certificate identity for adding or removing current-user HTTPS trust through the operating system. [Stage 15.2 evidence](docs/evidence/S15-WEB.md)
 
+In the project **Overview**, use **Action scope** to open a terminal, editor, or folder for a runtime scope. Choose **Project root** to work at the root. The **Logs** tab opens the project’s log folder. [Stage 15.3 evidence](docs/evidence/S15-ACTIONS.md)
+
 Development commands, from the repository root:
 
 ```text

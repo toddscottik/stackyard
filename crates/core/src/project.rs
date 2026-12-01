@@ -244,6 +244,7 @@ pub fn service_launch(
     port: u16,
     command: &[String],
 ) -> Result<Launch> {
+    crate::project_actions::require_unprivileged()?;
     let root = PathBuf::from(&project.root);
     let working_directory = contained_dir(&root, &service.working_directory)?;
     let (_, manifest) = load_project_manifest(data_dir, &project.id)?;
@@ -259,19 +260,11 @@ pub fn service_launch(
     }
     let runtime =
         crate::scopes::resolve_scope_runtime(data_dir, &project.id, &scope.id, service.runtime)?;
-    let env_dir =
-        crate::scopes::resolved_environment(data_dir, &project.id, &root, &manifest, scope)?;
-    let runtime_path = PathBuf::from(&runtime.launch);
-    let python = if service.runtime == RuntimeRole::Python {
-        let venv = venv_python(&env_dir);
-        if venv.is_file() {
-            venv
-        } else {
-            runtime_path.clone()
-        }
-    } else {
-        runtime_path.clone()
-    };
+    let ScopeRuntime {
+        runtime_path,
+        executable: python,
+        virtual_env,
+    } = scope_runtime(data_dir, project, &manifest, scope, &runtime)?;
     let pnpm = if scope.runtime == RuntimeRole::Node {
         crate::scopes::resolve_scope_tool(data_dir, &project.id, &scope.id, "pnpm")?
     } else {
@@ -369,7 +362,7 @@ pub fn service_launch(
     env.push(("STACKYARD_PROJECT".to_string(), project.id.clone()));
     env.push(("STACKYARD_SERVICE".to_string(), service.id.clone()));
     env.push(("PATH".to_string(), prepend_path(&front)));
-    if service.runtime == RuntimeRole::Python && python != runtime_path {
+    if let Some(env_dir) = virtual_env {
         env.push(("VIRTUAL_ENV".to_string(), env_dir.display().to_string()));
     }
     let db_env = crate::database_env::resolve(data_dir, project, service)?;
@@ -383,6 +376,41 @@ pub fn service_launch(
         env,
         env_remove,
         sensitive_output,
+    })
+}
+
+pub(crate) struct ScopeRuntime {
+    pub runtime_path: PathBuf,
+    pub executable: PathBuf,
+    pub virtual_env: Option<PathBuf>,
+}
+
+pub(crate) fn scope_runtime(
+    data: &Path,
+    project: &ProjectRecord,
+    manifest: &Manifest,
+    scope: &crate::ScopeSpec,
+    runtime: &PackageRecord,
+) -> Result<ScopeRuntime> {
+    let env_dir = crate::scopes::resolved_environment(
+        data,
+        &project.id,
+        Path::new(&project.root),
+        manifest,
+        scope,
+    )?;
+    let runtime_path = PathBuf::from(&runtime.launch);
+    let venv = venv_python(&env_dir);
+    let virtual_env = (scope.runtime == RuntimeRole::Python && venv.is_file()).then_some(env_dir);
+    let executable = if virtual_env.is_some() {
+        venv
+    } else {
+        runtime_path.clone()
+    };
+    Ok(ScopeRuntime {
+        runtime_path,
+        executable,
+        virtual_env,
     })
 }
 
