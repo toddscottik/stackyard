@@ -4,11 +4,19 @@
 //! checks that must not depend on a running server: names, nonempty data
 //! directories, and the fact that a password never belongs in a status string.
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{backup::Backup, Connection, OpenFlags};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use rusqlite::{
+    backup::{Backup, StepResult},
+    Connection, OpenFlags,
+};
+
+use crate::create::{file_identity, open_directory, publish};
 
 use crate::error::{Error, Result};
 
@@ -157,25 +165,116 @@ pub fn sqlite_read(path: &Path, id: i64) -> Result<Option<String>> {
 }
 
 pub fn sqlite_backup(source: &Path, destination: &Path) -> Result<()> {
-    if source == destination {
-        return Err(Error::InvalidMessage(
-            "a sqlite backup must not overwrite the database it copies".to_string(),
-        ));
+    sqlite_copy(source, destination, &AtomicBool::new(false))
+}
+
+pub fn sqlite_copy(source: &Path, destination: &Path, cancel: &AtomicBool) -> Result<()> {
+    let src = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|err| Error::InvalidMessage(format!("open SQLite source: {err}")))?;
+    write_backup_file(destination, cancel, |stage, _| {
+        let mut dst = Connection::open_with_flags(stage, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(|err| Error::InvalidMessage(format!("open SQLite destination: {err}")))?;
+        let started = Instant::now();
+        let backup = Backup::new(&src, &mut dst)
+            .map_err(|err| Error::InvalidMessage(format!("SQLite backup: {err}")))?;
+        loop {
+            check_backup_cancelled(cancel)?;
+            if started.elapsed() >= Duration::from_secs(120) {
+                return Err(Error::OperationFailed(
+                    "SQLite copy timed out. Retry when the database is less busy.".into(),
+                ));
+            }
+            match backup
+                .step(128)
+                .map_err(|err| Error::InvalidMessage(format!("SQLite backup: {err}")))?
+            {
+                StepResult::Done => break,
+                StepResult::Busy | StepResult::Locked => {
+                    std::thread::sleep(Duration::from_millis(50))
+                }
+                _ => {}
+            }
+        }
+        drop(backup);
+        let valid = dst.pragma_query_value(None, "quick_check", |row| row.get::<_, String>(0));
+        if !matches!(valid.as_deref(), Ok("ok")) {
+            return Err(Error::InvalidMessage(
+                "The SQLite copy failed its integrity check.".into(),
+            ));
+        }
+        Ok(())
+    })
+}
+
+pub fn check_backup_cancelled(cancel: &AtomicBool) -> Result<()> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Error::Cancelled {
+            id: "database transfer".into(),
+        });
     }
-    if let Some(parent) = destination.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|source| Error::io("create backup directory", source))?;
-    }
-    let src = Connection::open(source)
-        .map_err(|err| Error::InvalidMessage(format!("open sqlite: {err}")))?;
-    let mut dst = Connection::open(destination)
-        .map_err(|err| Error::InvalidMessage(format!("open sqlite backup: {err}")))?;
-    let backup = Backup::new(&src, &mut dst)
-        .map_err(|err| Error::InvalidMessage(format!("sqlite backup: {err}")))?;
-    backup
-        .step(-1)
-        .map_err(|err| Error::InvalidMessage(format!("sqlite backup: {err}")))?;
     Ok(())
+}
+
+pub fn write_backup_file(
+    destination: &Path,
+    cancel: &AtomicBool,
+    write: impl FnOnce(&Path, &File) -> Result<()>,
+) -> Result<()> {
+    let name = destination
+        .file_name()
+        .ok_or_else(|| Error::InvalidMessage("Choose a new backup file.".into()))?;
+    let parent = destination
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let directory = parent
+        .canonicalize()
+        .map_err(|source| Error::io("open backup directory", source))?;
+    let target = directory.join(name);
+    let exists =
+        || Error::InvalidMessage("The destination already exists. Choose a new file.".into());
+    match target.symlink_metadata() {
+        Ok(_) => return Err(exists()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(source) => return Err(Error::io("inspect backup destination", source)),
+    }
+    let parent = open_directory(&directory)?;
+    check_backup_cancelled(cancel)?;
+    let stage = directory.join(format!(".stackyard-backup-{}", random_secret()?));
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options
+        .open(&stage)
+        .map_err(|source| Error::io("stage database backup", source))?;
+    let written = write(&stage, &file).and_then(|()| {
+        file.sync_all()
+            .map_err(|source| Error::io("sync database backup", source))
+    });
+    drop(file);
+    let result = written.and_then(|()| {
+        check_backup_cancelled(cancel)?;
+        if file_identity(&parent)? != file_identity(&open_directory(&directory)?)? {
+            return Err(Error::InvalidMessage(
+                "The backup directory changed. Choose the destination again.".into(),
+            ));
+        }
+        publish(&parent, &stage, &target).map_err(|source| {
+            if source.kind() == std::io::ErrorKind::AlreadyExists {
+                exists()
+            } else {
+                Error::io("publish database backup", source)
+            }
+        })
+    });
+    if result.is_err() {
+        let _ = fs::remove_file(&stage);
+    }
+    result
 }
 
 pub fn contained_sqlite(project_root: &Path, requested: &Path) -> Result<PathBuf> {
@@ -240,6 +339,57 @@ mod tests {
         sqlite_backup(&db, &copy).unwrap();
         assert_eq!(sqlite_read(&copy, 1).unwrap().as_deref(), Some("kept"));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sqlite_copy_includes_committed_wal_data_and_keeps_existing_outputs() {
+        let dir = crate::paths::disposable_dir("sqlite-wal-copy");
+        fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("live.sqlite");
+        let output = dir.join("backup.sqlite");
+        let restored = dir.join("restored.sqlite");
+        let writer = Connection::open(&source).unwrap();
+        writer.execute_batch("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE ledger (note TEXT); INSERT INTO ledger VALUES ('captured');").unwrap();
+        assert!(dir.join("live.sqlite-wal").metadata().unwrap().len() > 0);
+        sqlite_backup(&source, &output).unwrap();
+        writer
+            .execute("UPDATE ledger SET note = 'current'", [])
+            .unwrap();
+        sqlite_backup(&output, &restored).unwrap();
+        let read = |path: &Path| {
+            Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap()
+                .query_row("SELECT note FROM ledger", [], |row| row.get::<_, String>(0))
+                .unwrap()
+        };
+        assert_eq!(read(&restored), "captured");
+        assert_eq!(read(&source), "current");
+        assert!(sqlite_backup(&source, &output)
+            .unwrap_err()
+            .to_string()
+            .contains("already exists"));
+        assert_eq!(read(&output), "captured");
+        let cancelled = dir.join("cancelled.sqlite");
+        assert!(matches!(
+            sqlite_copy(&source, &cancelled, &AtomicBool::new(true)),
+            Err(Error::Cancelled { .. })
+        ));
+        assert!(!cancelled.exists());
+        let invalid = dir.join("invalid.sqlite");
+        fs::write(&invalid, b"not a SQLite database").unwrap();
+        assert!(sqlite_backup(&invalid, &cancelled).is_err());
+        assert!(!cancelled.exists());
+        assert!(sqlite_backup(&dir.join("missing.sqlite"), &cancelled).is_err());
+        assert!(!dir.join("missing.sqlite").exists());
+        assert!(fs::read_dir(&dir).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".stackyard-backup-")
+        }));
+        drop(writer);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

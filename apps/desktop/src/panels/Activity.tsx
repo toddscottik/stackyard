@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, errorText, formatProgress, type CatalogItem, type CreatePlan, type Operation, type Task } from "../api";
+import { api, errorText, formatProgress, type CatalogItem, type CreatePlan, type DatabaseTransfer, type Operation, type Task } from "../api";
 
 type DependencyInput = {
   projectId: string;
@@ -13,6 +13,7 @@ type PhpScope = { projectId: string; scopeId: string };
 type Request =
   | { kind: "install"; item: CatalogItem; phpScope?: PhpScope }
   | { kind: "task"; input: DependencyInput }
+  | { kind: "transfer"; projectId: string; transfer: DatabaseTransfer }
   | { kind: "create"; plan: CreatePlan };
 type Entry = {
   id: string;
@@ -60,8 +61,14 @@ function requestKey(request: Request): string {
   switch (request.kind) {
     case "install": return `install:${request.item.id}`;
     case "task": return `deps:${request.input.projectId}`;
+    case "transfer": return `transfer:${request.projectId}`;
     case "create": return `create:${request.plan.request.name}`;
   }
+}
+
+function transferProject(entry: Entry): string | undefined {
+  if (entry.request?.kind === "transfer") return entry.request.projectId;
+  return entry.kind === "task" ? /^Database (?:backup|restore) · (.+)$/.exec(entry.label)?.[1] : undefined;
 }
 
 function dependencyProject(entry: Entry): string | undefined {
@@ -251,6 +258,7 @@ export function useActivity({ enabled, engineId, onInstalled }: {
       switch (request.kind) {
         case "install": return entry.operation?.catalogId === request.item.id;
         case "task": return dependencyProject(entry) === request.input.projectId;
+        case "transfer": return transferProject(entry) === request.projectId;
         case "create": return entry.label === `create project ${request.plan.request.name}`;
       }
     });
@@ -273,6 +281,8 @@ export function useActivity({ enabled, engineId, onInstalled }: {
         result = operationEntry(operation, engineId);
       } else if (request.kind === "create") {
         result = taskEntry(await api.applyCreate(request.plan), engineId);
+      } else if (request.kind === "transfer") {
+        result = taskEntry(await api.startDatabaseTransfer(request.projectId, request.transfer), engineId);
       } else {
         const { projectId, scopeId, scope, action, packageName } = request.input;
         const task = scopeId
@@ -287,7 +297,9 @@ export function useActivity({ enabled, engineId, onInstalled }: {
         ? request.item.id
         : request.kind === "create"
           ? `create project ${request.plan.request.name}`
-          : `deps ${request.input.action} ${request.input.projectId}`;
+          : request.kind === "transfer"
+            ? `Database ${request.transfer.kind.endsWith("backup") ? "backup" : "restore"} · ${request.projectId}`
+            : `deps ${request.input.action} ${request.input.projectId}`;
       upsert({ id: failureId, kind: request.kind === "install" ? "install" : "task", engineId, label, request, state: "request failed", message: errorText(err) });
       throw err;
     } finally {
@@ -373,6 +385,12 @@ export function useActivity({ enabled, engineId, onInstalled }: {
     dependencyBusy: (projectId: string) => pending.has(`deps:${projectId}`) || entries.some((entry) => dependencyProject(entry) === projectId && entry.state === "running"),
     dependencyEntry: (projectId: string) => entries.find((entry) => dependencyProject(entry) === projectId && entry.state === "running") ??
       entries.find((entry) => dependencyProject(entry) === projectId),
+    startDatabaseTransfer: async (projectId: string, transfer: DatabaseTransfer) => {
+      await start({ kind: "transfer", projectId, transfer });
+    },
+    databaseTransferPending: (projectId: string) => pending.has(`transfer:${projectId}`),
+    databaseTransferEntry: (projectId: string) => entries.find((entry) => transferProject(entry) === projectId && entry.state === "running") ??
+      entries.find((entry) => transferProject(entry) === projectId),
     cancel,
     loadOutput,
     retry: async (request: Request) => {
@@ -404,7 +422,7 @@ export function Activity({ controller }: { controller: ActivityController }) {
       {sorted.map((entry) => {
         const running = entry.state === "running";
         const operation = entry.operation;
-        const retry = !running && entry.state !== "succeeded" ? entry.request : undefined;
+        const retry = !running && entry.state !== "succeeded" && entry.request?.kind !== "transfer" ? entry.request : undefined;
         return (
           <article key={entry.id} className="block">
             <h3>{entry.label}</h3>

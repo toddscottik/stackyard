@@ -23,7 +23,7 @@ All workers may read existing documentation. Runtime caches and test data belong
 
 ## Remaining work — 1 December 2026
 
-Stage 14.3 implementation is complete. Native Windows, MySQL, system clipboard and integrated desktop checks remain open. The next implementation task is Stage 14.4, database backup and restore. See [the development plan](DEVELOPMENT_PLAN.md).
+Stage 14 implementation is complete. Native Windows, MySQL, system clipboard and integrated desktop checks remain open. The next implementation task is Stage 15.1, project Site configuration and publication. See [the development plan](DEVELOPMENT_PLAN.md).
 
 | ID | Status / owner | Bounded scope | Dependency |
 | --- | --- | --- | --- |
@@ -33,8 +33,8 @@ Stage 14.3 implementation is complete. Native Windows, MySQL, system clipboard a
 | S11-CREATE | Done on Windows / coordinator; Mac pending | Versioned recipes, safe plan and apply, and four desktop starter flows | All four starter flows passed, including managed CPython download and FastAPI reload. See S11-CREATE.md. |
 | S12-IMPORT | Done on Windows / coordinator; Mac pending | Bounded detection and launch suggestions, configuration review and safe stopped-project forget | Native desktop and CLI flows passed. See S12-IMPORT.md. |
 | S13-COMPONENTS | Implemented / coordinator, target checks pending | 13.1–13.3 verified on Windows. Stage 13.4 update workflows and Memcached controls passed browser checks. Native Mac cache lifecycle and endpoint checks passed with an explicit test binary. | [Components](evidence/S13-COMPONENTS.md), [dependency recovery](evidence/S13-DEPENDENCY-RECOVERY.md), [PHP Stack](evidence/S13-PHP-STACK.md), and [update workflows](evidence/S13-UPDATE-WORKFLOWS.md). |
-| S14-DATABASES | In progress / coordinator | Implemented through Stage 14.3. Stage 14.4 backup and restore is next. | [Instance workflows](evidence/S14-DATABASES.md), [credential mappings](evidence/S14-DATABASE-MAPPINGS.md) and [reviewed `.env` export](evidence/S14-DOTENV.md). Native MySQL and integrated desktop checks remain open. |
-| S15-WEB | Waiting / unassigned | Complete sites, HTTPS and desktop settings; execute tasks 15.1–15.4 and its acceptance checks | Stages 9–10 and 12; 8A PHP integration and existing Stage 5. |
+| S14-DATABASES | Implemented / coordinator; target checks pending | Stage 14.4 restores managed database archives or SQLite copies into fresh targets. | [Instance workflows](evidence/S14-DATABASES.md), [credential mappings](evidence/S14-DATABASE-MAPPINGS.md), [reviewed `.env` export](evidence/S14-DOTENV.md) and [backup and restore](evidence/S14-BACKUP.md). Native MySQL and integrated desktop checks remain open. |
+| S15-WEB | Ready / unassigned | Start with 15.1 project Site configuration, publication and shared Apache state. | Stages 9–10 and 12; 8A PHP integration and existing Stage 5. |
 | S16-USABILITY | Waiting / unassigned | Finish desktop usability and failure recovery; execute tasks 16.1–16.4 and its acceptance checks | Stages 10–15. |
 | S17-ACCEPTANCE | Waiting / unassigned | Accept the integrated app on Windows and macOS; execute tasks 17.1–17.4 and its acceptance checks | Stages 8A and 9–16; approved artifacts for every advertised target capability. |
 | S18-PUBLIC | Deferred / unassigned | Signing, notarization, verified distribution/updater and clean-machine release tests | Stage 17 and distribution/license decisions |

@@ -43,9 +43,10 @@ pub use apache::{
 pub use catalog::{catalog_for_host, current_target, find_package, CatalogPackage};
 pub use client::{ensure_engine, roundtrip, roundtrip_within};
 pub use database::{
-    check_sqlite, contained_sqlite, random_secret, read_secret, redact, require_empty_data_dir,
-    require_ident, sqlite_backup, sqlite_init, sqlite_read, sqlite_write, write_secret,
-    DbCreatePlan, DEFAULT_MYSQL_PORT, DEFAULT_POSTGRES_PORT,
+    check_backup_cancelled, check_sqlite, contained_sqlite, random_secret, read_secret, redact,
+    require_empty_data_dir, require_ident, sqlite_backup, sqlite_copy, sqlite_init, sqlite_read,
+    sqlite_write, write_backup_file, write_secret, DbCreatePlan, DEFAULT_MYSQL_PORT,
+    DEFAULT_POSTGRES_PORT,
 };
 pub use deps::{
     manifest_fingerprint, plan_dependency, plan_dependency_with, resolve_manager, scope_dir,
@@ -78,8 +79,8 @@ pub use project::{
     ServiceView,
 };
 pub use protocol::{
-    check_api_version, next_request_id, Command, DbView, DiscoveredRuntime, Outcome, Request,
-    Response, SiteView, API_VERSION,
+    check_api_version, next_request_id, Command, DatabaseTransfer, DbView, DiscoveredRuntime,
+    Outcome, Request, Response, SiteView, API_VERSION,
 };
 pub use store::{
     CacheInstanceRecord, DbBindingRecord, DbInstanceRecord, PackageRecord, ProcessRecord,

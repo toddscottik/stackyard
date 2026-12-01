@@ -291,6 +291,10 @@ pub enum Command {
         source: String,
         into: String,
     },
+    StartDatabaseTransfer {
+        project_id: String,
+        transfer: DatabaseTransfer,
+    },
     DbAttach {
         project_id: String,
         engine: String,
@@ -520,6 +524,32 @@ pub struct DbView {
     pub bindings: Vec<crate::store::DbBindingRecord>,
     pub sqlite: Vec<crate::store::SqliteRecord>,
     pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum DatabaseTransfer {
+    Backup {
+        connection_id: String,
+        destination: String,
+    },
+    Restore {
+        connection_id: String,
+        source: String,
+        new_database: String,
+    },
+    SqliteBackup {
+        destination: String,
+    },
+    SqliteRestore {
+        source: String,
+        destination: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

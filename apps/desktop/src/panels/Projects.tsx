@@ -8,6 +8,7 @@ import { Logs } from "./Logs";
 import { PhpStack } from "./PhpStack";
 import { ProjectConfiguration, ProjectImport } from "./ProjectConfiguration";
 import { ProjectDatabases } from "./ProjectDatabases";
+import { DatabaseTransfers } from "./DatabaseTransfers";
 import "./project-configuration.css";
 import "./projects.css";
 
@@ -246,6 +247,8 @@ function Workspace({ project, heading, packages, front, enabled, visible, onFron
             {enabled && databaseError && <p className="action-error" role="alert">{databaseError}{" "}
               <button type="button" className="btn" onClick={onDatabaseRefresh}>Retry</button>
             </p>}
+            <DatabaseTransfers projectId={project.id} databases={databases} enabled={enabled && visible}
+              activity={activity} onActivity={onActivity} />
             <ProjectDatabases projectId={project.id} services={project.services} databases={databases} enabled={enabled && visible}
               onDatabases={onDatabases} onManageInstances={onManageDatabaseInstances} onRefresh={onDatabaseRefresh} />
           </> : null}

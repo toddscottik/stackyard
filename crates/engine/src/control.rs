@@ -133,7 +133,7 @@ pub fn task_outcome(tasks: &TaskBoard, id: &str) -> Result<Outcome> {
     })
 }
 
-fn spawn_task<F>(
+pub(crate) fn spawn_task<F>(
     tasks: &Arc<TaskBoard>,
     project_id: &str,
     label: String,

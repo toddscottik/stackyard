@@ -185,6 +185,11 @@ export type DbBinding = {
   external: boolean;
 };
 export type SqliteFile = { projectId: string; path: string };
+export type DatabaseTransfer =
+  | { kind: "backup"; connectionId: string; destination: string }
+  | { kind: "restore"; connectionId: string; source: string; newDatabase: string }
+  | { kind: "sqlite_backup"; destination: string }
+  | { kind: "sqlite_restore"; source: string; destination: string };
 export type DbCredentials = { url: string; password: string };
 export type DbValue = "url" | "host" | "port" | "database" | "user" | "password" | "sqlite_path";
 export type DbMapping = { serviceId: string; variable: string; connectionId: string | null; value: DbValue };
@@ -292,6 +297,8 @@ export const api = {
   discoverComponents: () => invoke<{ role: string; path: string }[]>("discover_components"),
   pickComponentFile: () => invoke<string | null>("pick_component_file"),
   pickSqliteFile: () => invoke<string | null>("pick_sqlite_file"),
+  pickDatabaseBackup: () => invoke<string | null>("pick_database_backup"),
+  saveDatabaseFile: (name: string) => invoke<string | null>("save_database_file", { name }),
   validateComponent: (role: string, path: string) => invoke<string>("validate_component", { role, path }),
   removePackage: (packageId: string) => invoke<void>("remove_package", { packageId }),
   catalog: () => invoke<CatalogItem[]>("list_catalog"),
@@ -334,6 +341,7 @@ export const api = {
   stopDatabase: (instanceId: string) => invoke<Databases>("database_stop", { instanceId }),
   addDatabase: (instanceId: string, projectId: string, name: string) => invoke<Databases>("database_add", { instanceId, projectId, name }),
   checkDatabase: (projectId: string, connectionId: string | null) => invoke<Databases>("database_check", { projectId, connectionId }),
+  startDatabaseTransfer: (projectId: string, transfer: DatabaseTransfer) => invoke<Task>("start_database_transfer", { projectId, transfer }),
   databaseCredentials: (projectId: string, connectionId: string) => invoke<DbCredentials>("database_credentials", { projectId, connectionId }),
   copyDatabaseCredential: (projectId: string, connectionId: string, url: boolean) => invoke<void>("database_copy", { projectId, connectionId, url }),
   databaseMappings: (projectId: string) => invoke<DbMapping[]>("database_mappings", { projectId }),

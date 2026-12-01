@@ -15,11 +15,38 @@ pub async fn pick_sqlite_file(window: WebviewWindow) -> Result<Option<String>, S
     pick_path(window, Selection::Sqlite).await
 }
 
-#[derive(Clone, Copy)]
+#[tauri::command]
+pub async fn pick_database_backup(window: WebviewWindow) -> Result<Option<String>, String> {
+    pick_path(window, Selection::Backup).await
+}
+
+#[tauri::command]
+pub async fn save_database_file(
+    window: WebviewWindow,
+    name: String,
+) -> Result<Option<String>, String> {
+    pick_path(window, Selection::SaveDatabase(name)).await
+}
+
 enum Selection {
     ProjectParent,
     Component,
     Sqlite,
+    Backup,
+    SaveDatabase(String),
+}
+
+impl Selection {
+    #[cfg(any(windows, target_os = "macos"))]
+    fn title(&self) -> &'static str {
+        match self {
+            Self::ProjectParent => "Choose a parent folder for the project",
+            Self::Component => "Choose an executable or composer.phar",
+            Self::Sqlite => "Choose an existing SQLite file",
+            Self::Backup => "Choose a database backup",
+            Self::SaveDatabase(_) => "Choose a new database file",
+        }
+    }
 }
 
 async fn pick_path(window: WebviewWindow, selection: Selection) -> Result<Option<String>, String> {
@@ -35,14 +62,15 @@ async fn pick_path(window: WebviewWindow, selection: Selection) -> Result<Option
 
 #[cfg(windows)]
 fn pick(window: &WebviewWindow, selection: Selection) -> Result<Option<String>, String> {
-    use windows::core::{w, HRESULT};
+    use windows::core::{Interface, HRESULT, HSTRING, PCWSTR};
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
         COINIT_APARTMENTTHREADED,
     };
     use windows::Win32::UI::Shell::{
-        FileOpenDialog, IFileOpenDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR,
-        FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+        FileOpenDialog, FileSaveDialog, IFileDialog, IFileOpenDialog, IFileSaveDialog,
+        FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST,
+        FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
     };
     struct Apartment;
     impl Drop for Apartment {
@@ -57,24 +85,28 @@ fn pick(window: &WebviewWindow, selection: Selection) -> Result<Option<String>, 
         unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
             let _apartment = Apartment;
-            let dialog: IFileOpenDialog =
-                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            let dialog: IFileDialog = if let Selection::SaveDatabase(name) = &selection {
+                let save: IFileSaveDialog =
+                    CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+                save.SetFileName(PCWSTR(HSTRING::from(name.as_str()).as_ptr()))?;
+                save.cast()?
+            } else {
+                let open: IFileOpenDialog =
+                    CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+                open.cast()?
+            };
             dialog.SetOptions(
                 dialog.GetOptions()?
-                    | if matches!(selection, Selection::ProjectParent) {
-                        FOS_PICKFOLDERS
-                    } else {
-                        FOS_FILEMUSTEXIST
+                    | match &selection {
+                        Selection::ProjectParent => FOS_PICKFOLDERS,
+                        Selection::SaveDatabase(_) => FOS_PATHMUSTEXIST,
+                        _ => FOS_FILEMUSTEXIST,
                     }
                     | FOS_FORCEFILESYSTEM
                     | FOS_PATHMUSTEXIST
                     | FOS_NOCHANGEDIR,
             )?;
-            dialog.SetTitle(match selection {
-                Selection::ProjectParent => w!("Choose a parent folder for the project"),
-                Selection::Component => w!("Choose an executable or composer.phar"),
-                Selection::Sqlite => w!("Choose an existing SQLite file"),
-            })?;
+            dialog.SetTitle(PCWSTR(HSTRING::from(selection.title()).as_ptr()))?;
             match dialog.Show(Some(owner)) {
                 Err(error) if error.code() == HRESULT::from_win32(1223) => return Ok(None),
                 result => result?,
@@ -91,12 +123,27 @@ fn pick(window: &WebviewWindow, selection: Selection) -> Result<Option<String>, 
 #[cfg(target_os = "macos")]
 fn pick(_window: &WebviewWindow, selection: Selection) -> Result<Option<String>, String> {
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel, NSSavePanel};
+    use objc2_foundation::NSString;
 
     let main = MainThreadMarker::new().ok_or("Folder picker requires the main thread")?;
+    if let Selection::SaveDatabase(name) = &selection {
+        let panel = NSSavePanel::savePanel(main);
+        panel.setTitle(Some(&NSString::from_str(selection.title())));
+        panel.setNameFieldStringValue(&NSString::from_str(name));
+        if panel.runModal() != NSModalResponseOK {
+            return Ok(None);
+        }
+        let path = panel
+            .URL()
+            .and_then(|url| url.path())
+            .ok_or("Save dialog did not return a filesystem path")?;
+        return Ok(Some(path.to_string()));
+    }
     let directory = matches!(selection, Selection::ProjectParent);
     // AppKit owns the panel and returns a retained file URL for the selection.
     let panel = NSOpenPanel::openPanel(main);
+    panel.setTitle(Some(&NSString::from_str(selection.title())));
     panel.setCanChooseFiles(!directory);
     panel.setCanChooseDirectories(directory);
     panel.setAllowsMultipleSelection(false);
@@ -111,6 +158,9 @@ fn pick(_window: &WebviewWindow, selection: Selection) -> Result<Option<String>,
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn pick(_window: &WebviewWindow, _selection: Selection) -> Result<Option<String>, String> {
+fn pick(_window: &WebviewWindow, selection: Selection) -> Result<Option<String>, String> {
+    if let Selection::SaveDatabase(name) = selection {
+        return Err(format!("Enter an absolute path for {name}. The native path picker is unavailable on this target."));
+    }
     Err("The native path picker is unavailable on this target. Enter an absolute path.".into())
 }

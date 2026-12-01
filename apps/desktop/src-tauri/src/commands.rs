@@ -1165,6 +1165,20 @@ pub async fn database_check(
 }
 
 #[tauri::command]
+pub async fn start_database_transfer(
+    project_id: String,
+    transfer: stackyard_core::DatabaseTransfer,
+) -> Result<TaskView, String> {
+    task(
+        call(Command::StartDatabaseTransfer {
+            project_id,
+            transfer,
+        })
+        .await?,
+    )
+}
+
+#[tauri::command]
 pub async fn database_credentials(
     project_id: String,
     connection_id: String,

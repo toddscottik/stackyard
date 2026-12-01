@@ -34,6 +34,8 @@ Stage 12 adds **Import project** for existing applications. Inspect a folder, re
 
 To export database mappings, open the project's **Databases** tab and choose **Service environment → Export to .env**. Select a service and preview the path and variable names before writing. The file goes in the service's working directory, and existing assignments keep their values. Exported credentials are plaintext. Keep the file out of version control. [Stage 14.3 evidence](docs/evidence/S14-DOTENV.md)
 
+Use **Databases → Backup and restore** inside a project to save a managed database or a consistent SQLite copy. A restore creates a new database or SQLite file and preserves the project's current selection. Transfers appear in Activity. [Stage 14.4 evidence](docs/evidence/S14-BACKUP.md)
+
 Development commands, from the repository root:
 
 ```text

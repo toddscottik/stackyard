@@ -15,12 +15,14 @@ use std::time::{Duration, Instant};
 use stackyard_core::database_dotenv::DotenvReviews;
 use stackyard_core::{
     check_sqlite, contained_sqlite, port_is_free, random_secret, read_secret, redact,
-    require_empty_data_dir, require_ident, sqlite_backup, sqlite_init, sqlite_read, sqlite_write,
-    write_secret, DbCreatePlan, Error, Outcome, Result, Store, DEFAULT_MYSQL_PORT,
-    DEFAULT_POSTGRES_PORT,
+    require_empty_data_dir, require_ident, sqlite_init, sqlite_write, write_secret, DbCreatePlan,
+    Error, Outcome, Result, Store, DEFAULT_MYSQL_PORT, DEFAULT_POSTGRES_PORT,
 };
 
 use crate::group::{self, GroupProcess};
+
+#[path = "database_transfer.rs"]
+mod transfer;
 
 pub struct Databases {
     data_dir: PathBuf,
@@ -347,149 +349,6 @@ impl Databases {
         self.view("Connection and query succeeded.")
     }
 
-    pub fn backup(&self, instance_id: &str, database: &str, destination: &Path) -> Result<Outcome> {
-        require_ident(database, "database")?;
-        let instance = self.instance(instance_id)?;
-        let server = self.instance_binary(&instance)?;
-        let admin = read_secret(Path::new(&instance.secret_path))?;
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|source| Error::io("create backup directory", source))?;
-        }
-        if instance.engine == "mysql" {
-            let dump = tool_near(&server, &["mysqldump", "mysqldump.exe"])?;
-            let defaults = mysql_defaults(&instance, "root", &admin)?;
-            let output = Command::new(dump)
-                .arg(format!("--defaults-file={}", defaults.display()))
-                .arg("--protocol=tcp")
-                .arg(database)
-                .arg(format!("--result-file={}", destination.display()))
-                .output()
-                .map_err(|source| Error::io("run mysqldump", source))?;
-            command_ok("mysqldump", &output, &admin)?;
-        } else {
-            let dump = tool_near(&server, &["pg_dump", "pg_dump.exe"])?;
-            let pass = pgpass(&instance, "stackyard", &admin)?;
-            let output = Command::new(dump)
-                .env("PGPASSFILE", &pass)
-                .arg("-h")
-                .arg("127.0.0.1")
-                .arg("-p")
-                .arg(instance.port.to_string())
-                .arg("-U")
-                .arg("stackyard")
-                .arg("-d")
-                .arg(database)
-                .arg("-f")
-                .arg(destination)
-                .output()
-                .map_err(|source| Error::io("run pg_dump", source))?;
-            command_ok("pg_dump", &output, &admin)?;
-        }
-        self.view(&format!("backed up {database}"))
-    }
-
-    pub fn restore(
-        &self,
-        instance_id: &str,
-        database: &str,
-        source: &Path,
-        into: &str,
-    ) -> Result<Outcome> {
-        require_ident(database, "database")?;
-        require_ident(into, "database")?;
-        if database == into {
-            return Err(Error::InvalidMessage(
-                "restore into a new database name".to_string(),
-            ));
-        }
-        let instance = self.instance(instance_id)?;
-        let server = self.instance_binary(&instance)?;
-        let admin = read_secret(Path::new(&instance.secret_path))?;
-        if instance.engine == "mysql" {
-            mysql_sql(
-                &server,
-                &instance,
-                "root",
-                &admin,
-                "mysql",
-                &format!("CREATE DATABASE {into}"),
-            )?;
-            let defaults = mysql_defaults(&instance, "root", &admin)?;
-            let sql = fs::read(source).map_err(|err| Error::io("read mysql backup", err))?;
-            let mut child = Command::new(tool_near(&server, &["mysql", "mysql.exe"])?)
-                .arg(format!("--defaults-file={}", defaults.display()))
-                .arg("--protocol=tcp")
-                .arg(into)
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .map_err(|err| Error::io("run mysql restore", err))?;
-            child
-                .stdin
-                .take()
-                .ok_or_else(|| Error::InvalidMessage("mysql restore had no stdin".to_string()))?
-                .write_all(&sql)
-                .map_err(|err| Error::io("write mysql restore", err))?;
-            let output = child
-                .wait_with_output()
-                .map_err(|err| Error::io("wait for mysql restore", err))?;
-            command_ok("mysql restore", &output, &admin)?;
-        } else {
-            postgres_sql(
-                &server,
-                &instance,
-                "stackyard",
-                &admin,
-                "postgres",
-                &format!("CREATE DATABASE {into} OWNER stackyard"),
-            )?;
-            let psql = tool_near(&server, &["psql", "psql.exe"])?;
-            let pass = pgpass(&instance, "stackyard", &admin)?;
-            let output = Command::new(psql)
-                .env("PGPASSFILE", &pass)
-                .arg("-h")
-                .arg("127.0.0.1")
-                .arg("-p")
-                .arg(instance.port.to_string())
-                .arg("-U")
-                .arg("stackyard")
-                .arg("-d")
-                .arg(into)
-                .arg("-f")
-                .arg(source)
-                .output()
-                .map_err(|err| Error::io("run psql restore", err))?;
-            command_ok("psql restore", &output, &admin)?;
-        }
-        let check = if instance.engine == "mysql" {
-            mysql_sql(
-                &server,
-                &instance,
-                "root",
-                &admin,
-                into,
-                "SELECT note FROM stackyard_probe WHERE id = 1",
-            )?
-        } else {
-            postgres_sql(
-                &server,
-                &instance,
-                "stackyard",
-                &admin,
-                into,
-                "SELECT note FROM stackyard_probe WHERE id = 1",
-            )?
-        };
-        if !check.contains("kept") {
-            return Err(Error::InvalidMessage(format!(
-                "restored database {into} did not contain the saved row"
-            )));
-        }
-        self.view(&format!("restored {database} into {into}"))
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub fn attach(
         &self,
@@ -600,29 +459,6 @@ impl Databases {
             path: file.display().to_string(),
         })?;
         self.view("sqlite file is ready")
-    }
-
-    pub fn sqlite_backup(&self, project_id: &str, destination: &Path) -> Result<Outcome> {
-        let record = self.sqlite(project_id)?;
-        sqlite_backup(Path::new(&record.path), destination)?;
-        self.view("sqlite backup written")
-    }
-
-    pub fn sqlite_restore(
-        &self,
-        project_id: &str,
-        source: &Path,
-        destination: &Path,
-    ) -> Result<Outcome> {
-        let _ = self.sqlite(project_id)?;
-        sqlite_backup(source, destination)?;
-        let note = sqlite_read(destination, 1)?.unwrap_or_default();
-        if note != "kept" {
-            return Err(Error::InvalidMessage(
-                "restored sqlite file did not contain the saved row".to_string(),
-            ));
-        }
-        self.view("sqlite restore verified")
     }
 
     fn probe_binding(&self, project_id: &str, name: &str) -> Result<String> {

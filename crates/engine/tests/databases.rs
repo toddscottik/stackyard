@@ -1373,3 +1373,420 @@ async fn wait_for_mapped_services(engine: &Engine, project: &Path, project_id: &
         );
     }
 }
+
+#[tokio::test]
+async fn native_postgres_archive_restores_application_rows_into_a_new_database() {
+    use stackyard_core::{DatabaseTransfer, Store};
+    let Some(postgres) = std::env::var_os("STACKYARD_TEST_POSTGRES") else {
+        eprintln!("Native PostgreSQL backup test needs STACKYARD_TEST_POSTGRES.");
+        return;
+    };
+    let engine = Engine::start();
+    engine.ready().await;
+    let server = PathBuf::from(postgres);
+    let psql = server.with_file_name(if cfg!(windows) { "psql.exe" } else { "psql" });
+    roundtrip(
+        &engine.dir,
+        EngineCommand::UseExisting {
+            role: "postgres".into(),
+            path: server.display().to_string(),
+        },
+    )
+    .await
+    .unwrap();
+    let project = engine.dir.join("archive");
+    fs::create_dir_all(project.join("public")).unwrap();
+    fs::write(
+        project.join("stackyard.toml"),
+        "schema = 1\nname = \"archive\"\n[site]\nroot = \"public\"\n",
+    )
+    .unwrap();
+    roundtrip(
+        &engine.dir,
+        EngineCommand::ImportProject {
+            path: project.display().to_string(),
+        },
+    )
+    .await
+    .unwrap();
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let view = call(
+        &engine.dir,
+        EngineCommand::DbCreate {
+            engine: "postgres".into(),
+            port,
+        },
+    )
+    .await;
+    let instance = Store::open(&engine.dir)
+        .unwrap()
+        .get_db_instance(&view.instances[0].id)
+        .unwrap()
+        .unwrap();
+    call(
+        &engine.dir,
+        EngineCommand::DbProvision {
+            instance_id: instance.id.clone(),
+            project_id: "archive".into(),
+            name: "ledger".into(),
+        },
+    )
+    .await;
+    let admin = fs::read_to_string(&instance.secret_path).unwrap();
+    let client = |database: &str| {
+        let mut command = std::process::Command::new(&psql);
+        command.env("PGPASSWORD", admin.trim()).args([
+            "-X",
+            "-w",
+            "-A",
+            "-t",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-h",
+            "127.0.0.1",
+            "-p",
+            &port.to_string(),
+            "-U",
+            "stackyard",
+            "-d",
+            database,
+        ]);
+        command
+    };
+    let query = |database: &str, sql: &str| {
+        let output = client(database).args(["-c", sql]).output().unwrap();
+        assert!(
+            output.status.success(),
+            "native SQL fixture query failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    query("ledger", "CREATE TABLE entries (id int primary key, note text); INSERT INTO entries VALUES (1, 'from application');");
+    let backup = engine.dir.join("Ledger backup.dump");
+    let backup_path = backup.display().to_string();
+    let saved = run_database_transfer(
+        &engine,
+        DatabaseTransfer::Backup {
+            connection_id: "ledger".into(),
+            destination: backup_path.clone(),
+        },
+    )
+    .await;
+    assert_eq!(saved.0, "succeeded", "{}", saved.1);
+    assert!(fs::read(&backup).unwrap().starts_with(b"PGDMP"));
+    let archived = fs::read(&backup).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&backup).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let attempted_overwrite = run_database_transfer(
+        &engine,
+        DatabaseTransfer::Backup {
+            connection_id: "ledger".into(),
+            destination: backup_path.clone(),
+        },
+    )
+    .await;
+    assert_eq!(attempted_overwrite.0, "failed");
+    assert!(attempted_overwrite.1.contains("already exists"));
+    assert_eq!(fs::read(&backup).unwrap(), archived);
+
+    let mut lock_holder = client("ledger")
+        .env("PGAPPNAME", "stackyard fixture lock")
+        .args([
+            "-c",
+            "BEGIN; LOCK TABLE entries IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(20)",
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while query("postgres", "SELECT count(*) FROM pg_stat_activity WHERE application_name='stackyard fixture lock' AND wait_event='PgSleep'") != "1" {
+        assert!(tokio::time::Instant::now() < deadline, "fixture did not hold the lock");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let cancelled_path = engine.dir.join("cancelled.dump");
+    let running = start_database_transfer(
+        &engine,
+        DatabaseTransfer::Backup {
+            connection_id: "ledger".into(),
+            destination: cancelled_path.display().to_string(),
+        },
+    )
+    .await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while query(
+        "postgres",
+        "SELECT count(*) FROM pg_stat_activity WHERE datname='ledger' AND wait_event_type='Lock'",
+    ) != "1"
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "backup did not wait on the lock"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    roundtrip(
+        &engine.dir,
+        EngineCommand::DepCancel {
+            operation_id: running.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        wait_database_transfer(&engine, &running).await.0,
+        "cancelled"
+    );
+    assert!(!cancelled_path.exists());
+    assert!(fs::read_dir(&engine.dir).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".stackyard-backup-")
+    }));
+    lock_holder.kill().unwrap();
+    lock_holder.wait().unwrap();
+    query("postgres", "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name='stackyard fixture lock'");
+
+    query(
+        "ledger",
+        "UPDATE entries SET note = 'current data' WHERE id = 1;",
+    );
+    let restore = |source: &str, name: &str| DatabaseTransfer::Restore {
+        connection_id: "ledger".into(),
+        source: source.into(),
+        new_database: name.into(),
+    };
+    let wrong = engine.dir.join("wrong.sql");
+    fs::write(&wrong, "SELECT 'fixture secret';").unwrap();
+    let failed =
+        run_database_transfer(&engine, restore(wrong.to_str().unwrap(), "rejected_format")).await;
+    assert_eq!(failed.0, "failed");
+    assert!(failed.1.contains("PostgreSQL custom archive"));
+    assert!(!failed.1.contains("fixture secret"));
+    assert_eq!(
+        query(
+            "postgres",
+            "SELECT count(*) FROM pg_database WHERE datname='rejected_format'"
+        ),
+        "0"
+    );
+    let current = run_database_transfer(&engine, restore(&backup_path, "ledger")).await;
+    assert!(current.1.contains("differs from the current database"));
+    let restored = run_database_transfer(&engine, restore(&backup_path, "ledger_recovered")).await;
+    assert_eq!(restored.0, "succeeded", "{}", restored.1);
+    assert_eq!(
+        query("ledger_recovered", "SELECT note FROM entries WHERE id=1"),
+        "from application"
+    );
+    assert_eq!(
+        query("ledger", "SELECT note FROM entries WHERE id=1"),
+        "current data"
+    );
+    assert_eq!(
+        query(
+            "postgres",
+            "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'sy_restore_%' AND rolcanlogin"
+        ),
+        "0"
+    );
+
+    query(
+        "ledger_recovered",
+        "UPDATE entries SET note = 'independent target' WHERE id = 1;",
+    );
+    let retry = run_database_transfer(&engine, restore(&backup_path, "ledger_recovered")).await;
+    assert_eq!(retry.0, "failed");
+    assert!(retry.1.contains("name is unused"));
+    assert_eq!(
+        query("ledger_recovered", "SELECT note FROM entries WHERE id=1"),
+        "independent target"
+    );
+    let bindings = Store::open(&engine.dir)
+        .unwrap()
+        .list_db_bindings()
+        .unwrap();
+    assert_eq!(bindings[0].database_name, "ledger");
+    assert_eq!(bindings.len(), 1);
+
+    let truncated = engine.dir.join("truncated.dump");
+    fs::write(&truncated, b"PGDMP\x01").unwrap();
+    let failed = run_database_transfer(
+        &engine,
+        restore(truncated.to_str().unwrap(), "ledger_failed"),
+    )
+    .await;
+    assert_eq!(failed.0, "failed");
+    assert!(failed.1.contains("left unselected"));
+    assert_eq!(
+        query(
+            "ledger_failed",
+            "SELECT count(*) FROM pg_tables WHERE schemaname='public'"
+        ),
+        "0"
+    );
+    assert_eq!(
+        query(
+            "postgres",
+            "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'sy_restore_%' AND rolcanlogin"
+        ),
+        "0"
+    );
+
+    call(
+        &engine.dir,
+        EngineCommand::DbStop {
+            instance_id: instance.id,
+        },
+    )
+    .await;
+    let stopped = run_database_transfer(
+        &engine,
+        DatabaseTransfer::Backup {
+            connection_id: "ledger".into(),
+            destination: engine.dir.join("stopped.dump").display().to_string(),
+        },
+    )
+    .await;
+    assert_eq!(stopped.0, "failed");
+    assert!(stopped.1.contains("before transferring"));
+    assert!(!engine.dir.join("stopped.dump").exists());
+}
+
+async fn run_database_transfer(
+    engine: &Engine,
+    transfer: stackyard_core::DatabaseTransfer,
+) -> (String, String) {
+    let id = start_database_transfer(engine, transfer).await;
+    wait_database_transfer(engine, &id).await
+}
+
+async fn start_database_transfer(
+    engine: &Engine,
+    transfer: stackyard_core::DatabaseTransfer,
+) -> String {
+    let Outcome::Task { id, .. } = roundtrip(
+        &engine.dir,
+        EngineCommand::StartDatabaseTransfer {
+            project_id: "archive".into(),
+            transfer,
+        },
+    )
+    .await
+    .unwrap() else {
+        panic!("expected a database transfer task");
+    };
+    assert!(matches!(
+        roundtrip(&engine.dir, EngineCommand::Status).await.unwrap(),
+        Outcome::Status { .. }
+    ));
+    id
+}
+
+async fn wait_database_transfer(engine: &Engine, id: &str) -> (String, String) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let Outcome::Task { state, message, .. } = roundtrip(
+            &engine.dir,
+            EngineCommand::DepStatus {
+                operation_id: id.into(),
+            },
+        )
+        .await
+        .unwrap() else {
+            panic!("expected database transfer status");
+        };
+        if state != "running" {
+            return (state, message);
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "database transfer did not settle"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn sqlite_transfer_restores_a_separate_unselected_file() {
+    use stackyard_core::{sqlite_init, sqlite_read, sqlite_write, DatabaseTransfer};
+    let engine = Engine::start();
+    engine.ready().await;
+    let project = engine.dir.join("archive");
+    fs::create_dir_all(project.join("public")).unwrap();
+    fs::write(
+        project.join("stackyard.toml"),
+        "schema = 1\nname = \"archive\"\n[site]\nroot = \"public\"\n",
+    )
+    .unwrap();
+    roundtrip(
+        &engine.dir,
+        EngineCommand::ImportProject {
+            path: project.display().to_string(),
+        },
+    )
+    .await
+    .unwrap();
+    let database = project.join("live.sqlite");
+    sqlite_init(&database).unwrap();
+    sqlite_write(&database, 42, "application entry").unwrap();
+    call(
+        &engine.dir,
+        EngineCommand::SqliteSelect {
+            project_id: "archive".into(),
+            path: "live.sqlite".into(),
+        },
+    )
+    .await;
+    let output = engine.dir.join("archive back up.sqlite");
+    let result = run_database_transfer(
+        &engine,
+        DatabaseTransfer::SqliteBackup {
+            destination: output.display().to_string(),
+        },
+    )
+    .await;
+    assert_eq!(result.0, "succeeded", "{}", result.1);
+    sqlite_write(&database, 43, "later entry").unwrap();
+    let restored = project.join("separate.sqlite");
+    let result = run_database_transfer(
+        &engine,
+        DatabaseTransfer::SqliteRestore {
+            source: output.display().to_string(),
+            destination: restored.display().to_string(),
+        },
+    )
+    .await;
+    assert_eq!(result.0, "succeeded", "{}", result.1);
+    assert_eq!(
+        sqlite_read(&restored, 42).unwrap().as_deref(),
+        Some("application entry")
+    );
+    assert!(sqlite_read(&restored, 43).unwrap().is_none());
+    let view = call(&engine.dir, EngineCommand::DbList).await;
+    assert!(view.sqlite[0].path.ends_with("live.sqlite"));
+    let overwrite = run_database_transfer(
+        &engine,
+        DatabaseTransfer::SqliteRestore {
+            source: output.display().to_string(),
+            destination: database.display().to_string(),
+        },
+    )
+    .await;
+    assert_eq!(overwrite.0, "failed");
+    assert!(overwrite.1.contains("already exists"));
+    assert_eq!(
+        sqlite_read(&database, 43).unwrap().as_deref(),
+        Some("later entry")
+    );
+}

@@ -121,3 +121,49 @@
   margin: 4px 0 0;
   padding-inline-start: 20px;
 }
+
+.project-database-transfers {
+  margin-bottom: var(--gap);
+  padding-block: 12px;
+  border-block: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.project-database-transfers form {
+  margin: 14px 0 0;
+}
+
+.project-database-transfers > summary {
+  font-weight: 600;
+}
+
+.transfer-files {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  align-items: start;
+  width: 100%;
+}
+
+.transfer-fields,
+.transfer-path {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+}
+
+.transfer-path {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.transfer-status {
+  margin-top: 10px;
+}
+
+@container projects (max-width: 450px) {
+  .transfer-fields,
+  .transfer-path {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

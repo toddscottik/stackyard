@@ -19,6 +19,7 @@ Updated 4 November 2026. This is not a claim that the full Windows 10 and macOS 
 ## Behavior that is intentional
 
 - Database major versions are not migrated. `db migrate` returns an error, and the runtime switch refuses a MySQL or PostgreSQL version change.
+- PostgreSQL restore accepts custom `.dump` archives. Legacy plain PostgreSQL dumps require conversion through a trusted disposable database. MySQL restore uses a database-scoped account, so dumps that require privileged definers or server-level changes can fail. A failed or cancelled server restore can leave a separate, unselected target for inspection. Transfers time out, and backups need an existing destination directory and a new file name. [Stage 14.4 evidence](evidence/S14-BACKUP.md)
 - External installations are recorded and left in place. Removing a package does not delete them, and an observed version change does not overwrite the file.
 - Removing a runtime does not delete database files. Stopping a project does not stop a shared database. Detach of an external connection does not stop that server.
 - Ports below 1024 are refused. A busy high port is reported and the program already listening is left running.

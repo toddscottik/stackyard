@@ -180,7 +180,7 @@ async fn dispatch(
     tasks: &Arc<TaskBoard>,
     supervisor: &Arc<Supervisor>,
     front: &front::Front,
-    databases: &database::Databases,
+    databases: &Arc<database::Databases>,
     caches: &Arc<cache::Caches>,
 ) -> Result<Outcome> {
     check_api_version(request.v)?;
@@ -689,6 +689,10 @@ async fn dispatch(
             source,
             into,
         } => databases.restore(instance_id, database, Path::new(source), into),
+        Command::StartDatabaseTransfer {
+            project_id,
+            transfer,
+        } => databases.start_transfer(tasks, project_id, transfer.clone()),
         Command::DbAttach {
             project_id,
             engine,
