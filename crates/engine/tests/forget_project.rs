@@ -169,6 +169,7 @@ async fn forget_refuses_active_work_and_detaches_only_the_stopped_project() {
         mode: "proxy".into(),
         service_id: "web".into(),
         static_dir: String::new(),
+        declared_port: None,
     };
     store.upsert_publication(&publication).unwrap();
     engine.assert_refused("Unpublish the site").await;

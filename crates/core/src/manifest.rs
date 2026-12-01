@@ -155,6 +155,15 @@ impl ServiceSpec {
             .as_ref()
             .is_some_and(|endpoint| endpoint.protocol == EndpointProtocol::Http)
     }
+
+    pub fn is_php_fastcgi(&self) -> bool {
+        self.runtime == RuntimeRole::Php
+            && self.command.first().map(String::as_str) == Some("php-cgi")
+            && self
+                .endpoint
+                .as_ref()
+                .is_some_and(|endpoint| endpoint.protocol == EndpointProtocol::FastCgi)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -681,9 +690,7 @@ fn validate_site(name: &str, services: &[ServiceSpec], raw: RawSite) -> Result<S
             .ok_or_else(|| Error::InvalidManifest {
                 detail: format!("PHP site references unknown service {service_id}"),
             })?;
-        if service.runtime != RuntimeRole::Php
-            || service.command.first().map(String::as_str) != Some("php-cgi")
-        {
+        if !service.is_php_fastcgi() {
             return Err(Error::InvalidManifest {
                 detail: "PHP document roots need a selected php-cgi service".into(),
             });

@@ -6,7 +6,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::error::{Error, Result};
 use crate::protocol::{validate_setting_key, validate_setting_value};
 
-const SCHEMA_VERSION: u32 = 11;
+const SCHEMA_VERSION: u32 = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ScopeSelectionRecord {
@@ -57,6 +57,8 @@ pub struct PublicationRecord {
     pub mode: String,
     pub service_id: String,
     pub static_dir: String,
+    /// None denotes a pre-migration route. Zero denotes a published automatic port.
+    pub declared_port: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -192,6 +194,17 @@ impl Store {
         .map_err(|source| Error::database("record setting event", source))?;
         tx.commit()
             .map_err(|source| Error::database("commit setting write", source))?;
+        Ok(())
+    }
+
+    pub fn put_front_ports(&self, http: u16, https: u16) -> Result<()> {
+        self.conn
+            .execute(
+                "INSERT INTO settings (key, value) VALUES ('http_port', ?1), ('https_port', ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![http.to_string(), https.to_string()],
+            )
+            .map_err(|source| Error::database("save Apache ports", source))?;
         Ok(())
     }
 
@@ -1115,6 +1128,24 @@ impl Store {
             tx.commit()
                 .map_err(|source| Error::database("commit migration 11", source))?;
         }
+        if self.schema_version()? < 12 {
+            let tx = self
+                .conn
+                .unchecked_transaction()
+                .map_err(|source| Error::database("begin migration 12", source))?;
+            tx.execute(
+                "ALTER TABLE publications ADD COLUMN declared_port INTEGER",
+                [],
+            )
+            .map_err(|source| Error::database("apply migration 12", source))?;
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (12, ?1)",
+                params![now_unix()],
+            )
+            .map_err(|source| Error::database("record migration 12", source))?;
+            tx.commit()
+                .map_err(|source| Error::database("commit migration 12", source))?;
+        }
         Ok(())
     }
 
@@ -1469,19 +1500,21 @@ impl Store {
     pub fn upsert_publication(&self, record: &PublicationRecord) -> Result<()> {
         self.conn
             .execute(
-                "INSERT INTO publications (project_id, host, mode, service_id, static_dir)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
+                "INSERT INTO publications (project_id, host, mode, service_id, static_dir, declared_port)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(project_id) DO UPDATE SET
                     host = excluded.host,
                     mode = excluded.mode,
                     service_id = excluded.service_id,
-                    static_dir = excluded.static_dir",
+                    static_dir = excluded.static_dir,
+                    declared_port = excluded.declared_port",
                 params![
                     record.project_id,
                     record.host,
                     record.mode,
                     record.service_id,
-                    record.static_dir
+                    record.static_dir,
+                    record.declared_port
                 ],
             )
             .map_err(|source| Error::database("write publication", source))?;
@@ -1502,7 +1535,7 @@ impl Store {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT project_id, host, mode, service_id, static_dir
+                "SELECT project_id, host, mode, service_id, static_dir, declared_port
                  FROM publications ORDER BY host",
             )
             .map_err(|source| Error::database("prepare publications", source))?;
@@ -1514,6 +1547,7 @@ impl Store {
                     mode: row.get(2)?,
                     service_id: row.get(3)?,
                     static_dir: row.get(4)?,
+                    declared_port: row.get(5)?,
                 })
             })
             .map_err(|source| Error::database("query publications", source))?;
@@ -1675,6 +1709,7 @@ mod tests {
                     "DROP TABLE forgotten_project_roots;
                      DROP TABLE database_service_mappings;
                      ALTER TABLE db_instances DROP COLUMN package_id;
+                     ALTER TABLE publications DROP COLUMN declared_port;
                      DELETE FROM schema_migrations WHERE version >= 9;",
                 )
                 .unwrap();
@@ -1796,6 +1831,7 @@ mod tests {
                     "DROP TABLE forgotten_project_roots;
                      DROP TABLE database_service_mappings;
                      ALTER TABLE db_instances DROP COLUMN package_id;
+                     ALTER TABLE publications DROP COLUMN declared_port;
                      DROP TABLE scope_selections;
                      DROP TABLE scope_selection_history;
                      DROP TABLE scope_environments;
@@ -1890,6 +1926,7 @@ mod tests {
                 .unwrap();
             store.conn.execute_batch("DROP TABLE database_service_mappings;
                 ALTER TABLE db_instances DROP COLUMN package_id;
+                ALTER TABLE publications DROP COLUMN declared_port;
                 DELETE FROM schema_migrations WHERE version >= 10;
                 INSERT INTO db_instances VALUES ('postgres-15432', 'postgres', 15432, 'retained-data', 'retained-secret', 'stopped', NULL, NULL);
                 INSERT INTO db_instances VALUES ('mysql-13306', 'mysql', 13306, 'another-data', 'another-secret', 'stopped', NULL, NULL);").unwrap();

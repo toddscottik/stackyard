@@ -36,6 +36,8 @@ To export database mappings, open the project's **Databases** tab and choose **S
 
 Use **Databases → Backup and restore** inside a project to save a managed database or a consistent SQLite copy. A restore creates a new database or SQLite file and preserves the project's current selection. Transfers appear in Activity. [Stage 14.4 evidence](docs/evidence/S14-BACKUP.md)
 
+Use the project’s **Site** tab to save an HTTP service, static directory, or PHP FastCGI route. Publish or apply the saved route explicitly. The tab shows both published URLs, their current target, and the effect of restarting shared Apache. [Stage 15.1 evidence](docs/evidence/S15-SITE.md)
+
 Development commands, from the repository root:
 
 ```text

@@ -917,6 +917,10 @@ pub struct SiteLink {
     host: String,
     mode: String,
     upstream: String,
+    service_id: String,
+    document_root: String,
+    declared_port: Option<u16>,
+    route_changed: bool,
     http_url: String,
     https_url: String,
 }
@@ -960,6 +964,10 @@ fn front_view(outcome: Outcome) -> Result<FrontView, String> {
                     host: site.host,
                     mode: site.mode,
                     upstream: site.upstream,
+                    service_id: site.service_id,
+                    document_root: site.document_root,
+                    declared_port: site.declared_port,
+                    route_changed: site.route_changed,
                     http_url: site.http_url,
                     https_url: site.https_url,
                 })
@@ -976,17 +984,74 @@ pub async fn front_status() -> Result<FrontView, String> {
 
 #[tauri::command]
 pub async fn publish_project(project_id: String) -> Result<FrontView, String> {
-    front_view(call(Command::PublishProject { project_id }).await?)
+    front_view(
+        call_within(
+            Command::PublishProject { project_id },
+            Duration::from_secs(30),
+        )
+        .await?,
+    )
+}
+
+#[tauri::command]
+pub async fn inspect_project_site(
+    project_id: String,
+) -> Result<stackyard_core::configuration::SiteInspection, String> {
+    match query(Command::InspectProjectSite { project_id }).await? {
+        Outcome::SiteInspection { inspection } => Ok(inspection),
+        _ => Err("The engine did not return the project site configuration.".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn save_project_site(
+    project_id: String,
+    revision: String,
+    site: Option<stackyard_core::configuration::ConfigSite>,
+) -> Result<stackyard_core::configuration::SiteInspection, String> {
+    match call(Command::SaveProjectSite {
+        project_id,
+        revision,
+        site,
+    })
+    .await?
+    {
+        Outcome::SiteInspection { inspection } => Ok(inspection),
+        _ => Err("The engine did not confirm the site configuration.".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn publish_reviewed_site(
+    project_id: String,
+    revision: String,
+) -> Result<FrontView, String> {
+    front_view(
+        call_within(
+            Command::PublishReviewedSite {
+                project_id,
+                revision,
+            },
+            Duration::from_secs(30),
+        )
+        .await?,
+    )
 }
 
 #[tauri::command]
 pub async fn unpublish_project(project_id: String) -> Result<FrontView, String> {
-    front_view(call(Command::UnpublishProject { project_id }).await?)
+    front_view(
+        call_within(
+            Command::UnpublishProject { project_id },
+            Duration::from_secs(30),
+        )
+        .await?,
+    )
 }
 
 #[tauri::command]
 pub async fn restart_front() -> Result<FrontView, String> {
-    front_view(call(Command::RestartFront).await?)
+    front_view(call_within(Command::RestartFront, Duration::from_secs(30)).await?)
 }
 
 #[derive(Serialize)]

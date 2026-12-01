@@ -267,6 +267,8 @@ pub fn module_directory(httpd: &Path) -> Option<PathBuf> {
         if let Some(root) = bin.parent() {
             candidates.push(root.join("modules"));
             candidates.push(root.join("lib").join("apache2").join("modules"));
+            #[cfg(target_os = "macos")]
+            candidates.push(root.join("libexec").join("apache2"));
         }
     }
     candidates.push(PathBuf::from("/usr/lib/apache2/modules"));
@@ -534,9 +536,7 @@ pub fn upstream_for(
                 .ok_or_else(|| Error::InvalidManifest {
                     detail: format!("PHP site references unknown service {service_id}"),
                 })?;
-            if service.runtime != crate::RuntimeRole::Php
-                || service.command.first().map(String::as_str) != Some("php-cgi")
-            {
+            if !service.is_php_fastcgi() {
                 return Err(Error::InvalidManifest {
                     detail: "PHP document roots require a selected php-cgi service".to_string(),
                 });

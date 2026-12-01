@@ -49,7 +49,7 @@ export function App() {
   const packages = useResource(api.packages, { enabled, identity: engineId });
   const componentUses = useResource(api.packageUses, { enabled: enabled && section === "components", identity: engineId });
   const catalog = useResource(api.catalog, { enabled, identity: engineId });
-  const front = useResource(api.front, { enabled, identity: engineId });
+  const front = useResource(api.front, { enabled, identity: engineId, pollMs: section === "projects" ? 3000 : 0 });
   const databases = useResource(api.databases, {
     enabled, identity: engineId, pollMs: section === "databases" || section === "projects" ? 3000 : 0,
   });

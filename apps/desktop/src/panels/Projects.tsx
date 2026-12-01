@@ -8,6 +8,7 @@ import { Logs } from "./Logs";
 import { PhpStack } from "./PhpStack";
 import { ProjectConfiguration, ProjectImport } from "./ProjectConfiguration";
 import { ProjectDatabases } from "./ProjectDatabases";
+import { ProjectSite } from "./ProjectSite";
 import { DatabaseTransfers } from "./DatabaseTransfers";
 import "./project-configuration.css";
 import "./projects.css";
@@ -253,7 +254,8 @@ function Workspace({ project, heading, packages, front, enabled, visible, onFron
               onDatabases={onDatabases} onManageInstances={onManageDatabaseInstances} onRefresh={onDatabaseRefresh} />
           </> : null}
           {tab === item && item === "Logs" ? <Logs projectId={project.id} services={project.services} enabled={enabled && visible} /> : null}
-          {tab === item && item === "Site" ? <Site projectId={project.id} front={front} enabled={enabled} onFront={onFront} /> : null}
+          {tab === item && item === "Site" ? <ProjectSite projectId={project.id} services={project.services}
+            front={front} enabled={enabled && visible} onFront={onFront} /> : null}
           {tab === item && item === "Configuration" ? <ProjectConfiguration project={project} enabled={enabled}
             onProject={onProject} onForget={() => onForget(project.id)} /> : null}
         </div>
@@ -470,46 +472,5 @@ function Dependencies({ project, packages, enabled, onProject, activity, onActiv
       {states.dependency?.error && task?.state !== "request failed" &&
         <p role="alert" className="action-error">{states.dependency.error}</p>}
     </section>
-  );
-}
-
-function Site({ projectId, front, enabled, onFront }: { projectId: string; front: Front | null; enabled: boolean; onFront: WorkspaceProps["onFront"] }) {
-  const site = front?.sites.find((item) => item.projectId === projectId);
-  const { states, run } = useAction();
-  if (!front) return <p className="empty">Site controls appear when Apache status is available.</p>;
-  return (
-    <div className="project-panel-grid">
-      <section className="project-panel" aria-label="Site">
-        <h3>Project site</h3>
-        {site ? (
-          <>
-            <p className="hint"><span className="mono">{site.host}</span> · {site.mode} · {site.upstream}</p>
-            <p className="path mono">{site.httpsUrl}</p>
-            <div className="row">
-              <button type="button" className="btn" disabled={!enabled || states.site?.pending}
-                onClick={() => void run("site", () => api.openSite(site.httpsUrl))}>Open site</button>
-              <button type="button" className="btn" disabled={!enabled || states.site?.pending}
-                onClick={() => void run("site", async () => onFront(await api.unpublish(projectId)))}>Unpublish</button>
-            </div>
-          </>
-        ) : (
-          <>
-            <p className="hint">Publish uses the [site] table in stackyard.toml.</p>
-            <button type="button" className="btn" disabled={!enabled || states.site?.pending}
-              onClick={() => void run("site", async () => onFront(await api.publish(projectId)))}>Publish</button>
-          </>
-        )}
-        {states.site?.error ? <p role="alert" className="action-error">{states.site.error}</p> : null}
-      </section>
-      <section className="project-panel" aria-label="Apache">
-        <h3>Apache</h3>
-        <p className="hint">Apache is {front.state}. HTTP <span className="mono">{front.httpPort}</span>, HTTPS{" "}
-          <span className="mono">{front.httpsPort}</span>. {front.restartImpact}</p>
-        {!front.resolvesLocalhost && <p className="hint">This machine needs a hosts entry to resolve .localhost sites.</p>}
-        {front.sites.length > 0 && <button type="button" className="btn" disabled={!enabled || states.apache?.pending}
-          onClick={() => void run("apache", async () => onFront(await api.restartFront()))}>Restart Apache</button>}
-        {states.apache?.error && <p role="alert" className="action-error">{states.apache.error}</p>}
-      </section>
-    </div>
   );
 }

@@ -80,6 +80,125 @@ pub struct ConfigReview {
     pub preview: ProjectPreview,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteInspection {
+    pub revision: String,
+    pub default_host: String,
+    pub site: Option<ConfigSite>,
+    pub services: Vec<SiteServiceChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteServiceChoice {
+    pub id: String,
+    pub handler: String,
+    pub port: u16,
+}
+
+pub fn inspect_site(store: &Store, project_id: &str) -> Result<SiteInspection> {
+    let (_, snapshot) = site_snapshot(store, project_id)?;
+    let manifest = crate::parse_manifest(&snapshot.base)?;
+    site_inspection(&snapshot, &manifest)
+}
+
+pub fn save_site(
+    store: &Store,
+    project_id: &str,
+    revision: &str,
+    site: Option<&ConfigSite>,
+) -> Result<SiteInspection> {
+    let (_, snapshot) = site_snapshot(store, project_id)?;
+    if snapshot.inspection.revision != revision {
+        return Err(stale());
+    }
+    let manifest = crate::parse_manifest(&snapshot.base)?;
+    let prior = manifest.site.as_ref().map(config_site);
+    if prior.as_ref() != site {
+        let mut doc = snapshot
+            .base
+            .parse::<DocumentMut>()
+            .map_err(|_| failure("Open the manifest in your editor to change its site."))?;
+        update_site(doc.as_table_mut(), prior.as_ref(), site)?;
+        let text = doc.to_string();
+        let changed = crate::parse_manifest(&text)?;
+        if changed.site.is_some() {
+            crate::upstream_for(&changed, &snapshot.root, None)?;
+        }
+        write_reviewed(store, &snapshot, text.as_bytes())?;
+    }
+    inspect_site(store, project_id)
+}
+
+pub fn reviewed_site_manifest(
+    store: &Store,
+    project_id: &str,
+    revision: &str,
+) -> Result<(ProjectRecord, Manifest)> {
+    let (project, snapshot) = site_snapshot(store, project_id)?;
+    if snapshot.inspection.revision != revision {
+        return Err(stale());
+    }
+    Ok((project, crate::parse_manifest(&snapshot.base)?))
+}
+
+fn site_snapshot(store: &Store, project_id: &str) -> Result<(ProjectRecord, Snapshot)> {
+    let project = store
+        .get_project(project_id)?
+        .ok_or_else(|| Error::ProjectNotFound {
+            id: project_id.into(),
+        })?;
+    let snapshot = snapshot(store, Path::new(&project.root))?;
+    if snapshot.inspection.project_id.as_deref() != Some(project_id) {
+        return Err(stale());
+    }
+    Ok((project, snapshot))
+}
+
+fn site_inspection(snapshot: &Snapshot, manifest: &Manifest) -> Result<SiteInspection> {
+    let services = manifest
+        .services
+        .iter()
+        .filter_map(|service| {
+            let handler = if service.is_php_fastcgi() {
+                "php"
+            } else if service.is_http_endpoint() {
+                "proxy"
+            } else {
+                return None;
+            };
+            Some(SiteServiceChoice {
+                id: service.id.clone(),
+                handler: handler.into(),
+                port: service
+                    .endpoint
+                    .as_ref()
+                    .map_or(service.port, |endpoint| endpoint.port),
+            })
+        })
+        .collect();
+    Ok(SiteInspection {
+        revision: snapshot.inspection.revision.clone(),
+        default_host: crate::default_host(&manifest.name)?,
+        site: manifest.site.as_ref().map(config_site),
+        services,
+    })
+}
+
+fn config_site(site: &crate::SiteSpec) -> ConfigSite {
+    let (handler, service, root) = match &site.kind {
+        SiteKind::Proxy { service_id } => ("proxy", service_id.as_str(), ""),
+        SiteKind::Static { root } => ("static", "", root.as_str()),
+        SiteKind::Php { service_id, root } => ("php", service_id.as_str(), root.as_str()),
+    };
+    ConfigSite {
+        host: site.host.clone(),
+        handler: handler.into(),
+        service: service.into(),
+        root: root.into(),
+    }
+}
+
 struct Snapshot {
     root: PathBuf,
     anchor: File,
@@ -688,19 +807,7 @@ fn editable_form(manifest: &Manifest, text: &str) -> Option<ConfigForm> {
             }
         })
         .collect();
-    let site = manifest.site.as_ref().map(|site| {
-        let (handler, service, root) = match &site.kind {
-            SiteKind::Proxy { service_id } => ("proxy", service_id.as_str(), ""),
-            SiteKind::Static { root } => ("static", "", root.as_str()),
-            SiteKind::Php { service_id, root } => ("php", service_id.as_str(), root.as_str()),
-        };
-        ConfigSite {
-            host: site.host.clone(),
-            handler: handler.into(),
-            service: service.into(),
-            root: root.into(),
-        }
-    });
+    let site = manifest.site.as_ref().map(config_site);
     Some(ConfigForm {
         name: manifest.name.clone(),
         scopes,
@@ -849,36 +956,52 @@ fn render(snapshot: &Snapshot, base: &ConfigForm, next: &ConfigForm) -> Result<S
         },
     )?;
     if next.site != base.site {
-        match &next.site {
-            None => {
-                top.remove("site");
-            }
-            Some(site) => {
-                if !top.contains_key("site") {
-                    top.insert("site", Item::Table(Table::new()));
-                }
-                let table = top["site"].as_table_mut().expect("editable site table");
-                let prior = base.site.as_ref();
-                if site.host.is_empty() {
-                    table.remove("host");
-                } else {
-                    set_changed(table, "host", &site.host, prior.map(|v| &v.host));
-                }
-                set_changed(table, "handler", &site.handler, prior.map(|v| &v.handler));
-                if site.handler == "static" {
-                    table.remove("service");
-                } else {
-                    set_changed(table, "service", &site.service, prior.map(|v| &v.service));
-                }
-                if site.handler == "proxy" {
-                    table.remove("root");
-                } else {
-                    set_changed(table, "root", &site.root, prior.map(|v| &v.root));
-                }
-            }
-        }
+        update_site(top, base.site.as_ref(), next.site.as_ref())?;
     }
     Ok(doc.to_string())
+}
+
+fn update_site(
+    top: &mut Table,
+    prior: Option<&ConfigSite>,
+    site: Option<&ConfigSite>,
+) -> Result<()> {
+    let Some(site) = site else {
+        top.remove("site");
+        return Ok(());
+    };
+    if !matches!(site.handler.as_str(), "proxy" | "static" | "php") {
+        return Err(failure(
+            "Choose an HTTP service, static directory, or PHP FastCGI.",
+        ));
+    }
+    if !top.contains_key("site") {
+        top.insert("site", Item::Table(Table::new()));
+    }
+    let table = top["site"].as_table_mut().ok_or_else(|| {
+        failure("Open the manifest in your editor to change its inline site table.")
+    })?;
+    if site.host.is_empty() {
+        table.remove("host");
+    } else {
+        set_changed(table, "host", &site.host, prior.map(|v| &v.host));
+    }
+    if site.handler == "php" {
+        set_changed(table, "handler", &site.handler, prior.map(|v| &v.handler));
+    } else {
+        table.remove("handler");
+    }
+    if site.handler == "static" {
+        table.remove("service");
+    } else {
+        set_changed(table, "service", &site.service, prior.map(|v| &v.service));
+    }
+    if site.handler == "proxy" {
+        table.remove("root");
+    } else {
+        set_changed(table, "root", &site.root, prior.map(|v| &v.root));
+    }
+    Ok(())
 }
 
 fn set_changed(table: &mut Table, key: &str, next: &String, prior: Option<&String>) {

@@ -126,6 +126,10 @@ export type FrontSite = {
   host: string;
   mode: string;
   upstream: string;
+  serviceId: string;
+  documentRoot: string;
+  declaredPort: number | null;
+  routeChanged: boolean;
   httpUrl: string;
   httpsUrl: string;
 };
@@ -260,6 +264,12 @@ export type ConfigService = {
   id: string; scope: string; command: string[]; working_directory: string; protocol: string; port: string;
 };
 export type ConfigSite = { host: string; handler: string; service: string; root: string };
+export type SiteInspection = {
+  revision: string;
+  defaultHost: string;
+  site: ConfigSite | null;
+  services: { id: string; handler: string; port: number }[];
+};
 export type ConfigForm = { name: string; scopes: ConfigScope[]; services: ConfigService[]; site: ConfigSite | null };
 export type ConfigInspection = {
   root: string; project_id: string | null; revision: string; existing: boolean; form: ConfigForm | null;
@@ -329,6 +339,10 @@ export const api = {
   openProject: (projectId: string, action: string, serviceId: string) =>
     invoke<void>("open_project", { projectId, action, serviceId }),
   front: () => invoke<Front>("front_status"),
+  inspectProjectSite: (projectId: string) => invoke<SiteInspection>("inspect_project_site", { projectId }),
+  saveProjectSite: (projectId: string, revision: string, site: ConfigSite | null) =>
+    invoke<SiteInspection>("save_project_site", { projectId, revision, site }),
+  publishReviewedSite: (projectId: string, revision: string) => invoke<Front>("publish_reviewed_site", { projectId, revision }),
   publish: (projectId: string) => invoke<Front>("publish_project", { projectId }),
   unpublish: (projectId: string) => invoke<Front>("unpublish_project", { projectId }),
   restartFront: () => invoke<Front>("restart_front"),

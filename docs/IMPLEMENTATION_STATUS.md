@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 1 December 2026 after Stage 14.4 implementation and macOS verification.
+Updated 1 December 2026 after Stage 15.1 implementation and macOS verification.
 
 ## Completed preparation
 
@@ -33,7 +33,7 @@ Updated 1 December 2026 after Stage 14.4 implementation and macOS verification.
 | 12: Import applications and edit their configuration | Done on Windows. Read-only detection, checked configuration save, reload and stopped-project forget passed. Mac pending. | Repeat the desktop import checks on macOS 14.5 arm64 when available. |
 | 13: Unify components, dependencies and PHP extensions | Implemented through 13.4. Windows 13.1–13.3 desktop checks passed. Stage 13.4 browser workflows and native Mac Memcached CLI/engine checks passed. | Open 13.4 in the native desktop on Windows and macOS. Mac PHP, extension and managed Memcached catalog checks are pending. |
 | 14: Complete project database workflows | Implemented through 14.4. Native macOS PostgreSQL and SQLite checks include fresh-target restore and preservation of current data. | Stage 15.1 project Site workflow. Native MySQL and integrated desktop acceptance remain open. |
-| 15: Complete sites, HTTPS and desktop settings | Not started | Project Site and global Web/Data settings provide the real routing and host-integration controls. |
+| 15: Complete sites, HTTPS and desktop settings | Implemented through 15.1. Native macOS Apache served static, Node and Python routes and preserved them on validation failures. | Stage 15.2 front ports, hosts and trust controls. Native PHP and Windows acceptance remain open. |
 | 16: Finish desktop usability and failure recovery | Not started | All delivered workflows remain usable through keyboard, navigation, cancellation, engine reconnect and offline startup. |
 | 17: Accept the integrated app on Windows and macOS | Not started | A release-candidate acceptance report for Windows 10 x64 and the M1 Pro running macOS 14.5 arm64. |
 | 18: public release | Deferred; depends on 17 | Signing/notarization, distribution, updater, clean-machine release checks and license decisions |
@@ -285,3 +285,7 @@ A service can preview which mapped variables will be added to its `.env` and whi
 ## Stage 14.4 coordinator handoff — 1 December 2026
 
 Project Databases offers file dialogs for backup and restore and sends transfers to Activity. The engine publishes only new files and restores only to fresh targets. Native macOS verification restored PostgreSQL application rows and committed SQLite WAL data while keeping the original selections. MySQL server and live desktop picker acceptance remain open. Stage 15.1 is the next implementation task. [Stage 14.4 evidence](evidence/S14-BACKUP.md)
+
+## Stage 15.1 coordinator handoff — 1 December 2026
+
+The Site tab edits and saves a route independently of the published route. Publication uses a checked manifest revision, displays both loopback URLs, and preserves other published routes. The native macOS fixture used the existing system Apache without changing its configuration. Stage 15.2 front ports, hosts and trust controls are next. [Stage 15.1 evidence](evidence/S15-SITE.md)

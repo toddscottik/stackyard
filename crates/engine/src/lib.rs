@@ -650,6 +650,25 @@ async fn dispatch(
             control::task_outcome(tasks, operation_id)
         }
         Command::FrontStatus => front.status(),
+        Command::InspectProjectSite { project_id } => Ok(Outcome::SiteInspection {
+            inspection: stackyard_core::configuration::inspect_site(store, project_id)?,
+        }),
+        Command::SaveProjectSite {
+            project_id,
+            revision,
+            site,
+        } => Ok(Outcome::SiteInspection {
+            inspection: stackyard_core::configuration::save_site(
+                store,
+                project_id,
+                revision,
+                site.as_ref(),
+            )?,
+        }),
+        Command::PublishReviewedSite {
+            project_id,
+            revision,
+        } => front.publish_reviewed(project_id, revision),
         Command::PublishProject { project_id } => front.publish(project_id),
         Command::UnpublishProject { project_id } => front.unpublish(project_id),
         Command::RestartFront => front.restart(),

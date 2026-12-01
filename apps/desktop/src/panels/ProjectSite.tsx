@@ -1,0 +1,215 @@
+import { useCallback, useState } from "react";
+import { api, type ConfigSite, type Front, type FrontSite, type Service } from "../api";
+import { useAction } from "../useAction";
+import { useResource } from "../useResource";
+import "./project-site.css";
+
+const handlers = new Map([
+  ["proxy", "HTTP service"],
+  ["static", "Static directory"],
+  ["php", "PHP FastCGI"],
+]);
+
+function sameRoute(saved: ConfigSite | null, published: FrontSite | undefined, port: number | undefined) {
+  return Boolean(saved && published && saved.host === published.host && saved.handler === published.mode &&
+    saved.service === published.serviceId && saved.root === published.documentRoot &&
+    (published.declaredPort == null || published.declaredPort === port));
+}
+
+export function ProjectSite({ projectId, services, front, enabled, onFront }: {
+  projectId: string;
+  services: Service[];
+  front: Front | null;
+  enabled: boolean;
+  onFront: (front: Front) => void;
+}) {
+  const load = useCallback(() => api.inspectProjectSite(projectId), [projectId]);
+  const config = useResource(load, { enabled });
+  const { states, run } = useAction();
+  const [draft, setDraft] = useState<ConfigSite | null>();
+  const [message, setMessage] = useState("");
+  const saved = config.value?.site ?? null;
+  const editing = draft === undefined ? saved : draft;
+  const published = front?.sites.find((site) => site.projectId === projectId);
+  const savedPort = config.value?.services.find((service) => service.id === saved?.service)?.port;
+  const matchesPublished = sameRoute(saved, published, savedPort);
+  const publishNeeded = Boolean(saved && (!matchesPublished || published?.routeChanged || front?.state !== "running"));
+  const targets = config.value?.services.filter((service) => service.handler === editing?.handler) ?? [];
+  const selectedTarget = targets.find((service) => service.id === editing?.service);
+  const targetRunning = services.some((service) => service.id === selectedTarget?.id && service.state === "running");
+  const changed = editing?.host !== saved?.host || editing?.handler !== saved?.handler ||
+    editing?.service !== saved?.service || editing?.root !== saved?.root;
+  const busy = Boolean(states.save?.pending || states.front?.pending);
+  const editable = enabled && !busy && Boolean(config.value) && !config.error;
+  const frontReady = enabled && !busy && Boolean(front);
+
+  function change(next: ConfigSite | null) {
+    setMessage("");
+    setDraft(next);
+  }
+
+  function selectHandler(handler: string) {
+    if (!handler) {
+      change(null);
+      return;
+    }
+    const service = config.value?.services.find((target) => target.handler === handler);
+    change({
+      host: editing?.host ?? "",
+      handler,
+      service: editing?.handler === handler ? editing.service : service?.id ?? "",
+      root: handler === "proxy" ? "" : editing?.root || "public",
+    });
+  }
+
+  function save() {
+    if (!editable || !changed || !config.value) return;
+    const revision = config.value.revision;
+    const site = editing ? { ...editing, host: editing.host.trim(), root: editing.root.trim() } : null;
+    void run("save", async () => {
+      const updated = await api.saveProjectSite(projectId, revision, site);
+      config.update(() => updated);
+      setDraft(undefined);
+      setMessage("Site configuration saved.");
+    });
+  }
+
+  function refreshConfig() {
+    setDraft(undefined);
+    setMessage("");
+    config.refresh();
+  }
+
+  function frontAction(action: () => Promise<Front>, success: string) {
+    setMessage("");
+    void run("front", async () => {
+      onFront(await action());
+      setMessage(success);
+    });
+  }
+
+  function publish() {
+    if (!config.value || changed) return;
+    const revision = config.value.revision;
+    frontAction(() => api.publishReviewedSite(projectId, revision), "Site published.");
+  }
+
+  return (
+    <div className="project-site">
+      <div className="project-panel-grid">
+        <section className="project-panel" aria-labelledby="site-config-heading">
+          <div className="project-panel-heading">
+            <h3 id="site-config-heading">Site configuration</h3>
+            <button className="btn ghost" type="button" disabled={!enabled || busy || config.loading}
+              onClick={refreshConfig}>Reload saved configuration</button>
+          </div>
+          {!enabled && <p className="hint">Connect to the engine to edit this site.</p>}
+          {config.loading && !config.value && <p className="hint" role="status">Reading site configuration…</p>}
+          {config.error && <p className="action-error" role="alert">{config.error}</p>}
+          {config.value && <form className="site-form" onSubmit={(event) => { event.preventDefault(); save(); }}>
+            <fieldset className="site-fields" disabled={!editable}>
+              <div className="field">
+                <label htmlFor="site-handler">Route</label>
+                <select id="site-handler" className="input" value={editing?.handler ?? ""} onChange={(event) => selectHandler(event.target.value)}>
+                  <option value="">No site configured</option>
+                  {[...handlers].map(([handler, label]) => <option key={handler} value={handler}>{label}</option>)}
+                </select>
+              </div>
+              {editing && <>
+                <div className="field">
+                  <label htmlFor="site-host">Local hostname</label>
+                  <input id="site-host" className="input mono" value={editing.host} onChange={(event) => change({ ...editing, host: event.target.value })}
+                    placeholder={config.value.defaultHost} spellCheck={false} autoCapitalize="off" />
+                  <p className="hint">Use one name ending in .localhost or .test.</p>
+                </div>
+                {editing.handler !== "static" && <div className="field">
+                  <label htmlFor="site-service">Service</label>
+                  <select id="site-service" className="input" value={editing.service} onChange={(event) => change({ ...editing, service: event.target.value })} required>
+                    <option value="">Choose a service</option>
+                    {targets.map((target) => <option key={target.id} value={target.id}>
+                      {target.id} · {target.port ? `port ${target.port}` : "automatic port"}
+                    </option>)}
+                  </select>
+                  {!targets.length && <p className="hint">Add a compatible service in Configuration.</p>}
+                  {selectedTarget?.port === 0 && !targetRunning && <p className="hint">Start the service before applying its automatic port to Apache.</p>}
+                </div>}
+                {editing.handler !== "proxy" && <div className="field">
+                  <label htmlFor="site-root">Document root</label>
+                  <input id="site-root" className="input mono" value={editing.root} onChange={(event) => change({ ...editing, root: event.target.value })}
+                    placeholder="public" required />
+                  <p className="hint">Enter an existing directory relative to this project.</p>
+                </div>}
+              </>}
+              <div className="site-actions">
+                <button className="btn" type="submit" disabled={!changed}>Save configuration</button>
+                {changed && <button className="btn ghost" type="button" onClick={() => change(saved)}>Reset changes</button>}
+              </div>
+            </fieldset>
+          </form>}
+          {states.save?.error && <p className="action-error" role="alert">{states.save.error}</p>}
+        </section>
+
+        <div>
+          <section className="project-panel" aria-labelledby="site-published-heading">
+            <div className="project-panel-heading">
+              <h3 id="site-published-heading">Published site</h3>
+              <span className={published && front?.state === "running" ? "pill pos" : "pill"}>
+                {!front ? "Status unavailable" : published ? front.state === "running" ? "Published" : "Apache offline" : "Unpublished"}
+              </span>
+            </div>
+            {published ? <>
+              <dl className="site-values">
+                <div><dt>Route</dt><dd>{handlers.get(published.mode) ?? published.mode}</dd></div>
+                {published.serviceId && <div><dt>Service</dt><dd className="mono">{published.serviceId}</dd></div>}
+                {published.documentRoot && <div><dt>Document root</dt><dd className="mono">{published.documentRoot}</dd></div>}
+              {(published.mode !== "static" || published.upstream !== published.documentRoot) &&
+                <div><dt>Active target</dt><dd className="mono">{published.upstream}</dd></div>}
+              </dl>
+              <div className="site-links">
+                {[["HTTP", published.httpUrl], ["HTTPS", published.httpsUrl]].map(([protocol, url]) => (
+                  <button key={protocol} className="site-url mono" type="button" aria-label={`Open ${protocol} site at ${url}`}
+                    disabled={!frontReady || front?.state !== "running"}
+                    onClick={() => void run("open", () => api.openSite(url))}>{url}</button>
+                ))}
+              </div>
+              {(published.host.endsWith(".test") || !front?.resolvesLocalhost) &&
+                <p className="hint">This hostname may need a local hosts entry.</p>}
+              {published.routeChanged && <p className="hint">The service port changed. Apply the saved site to route to the current port.</p>}
+              {config.value && !matchesPublished && <p className="hint">
+                {saved ? "The saved configuration differs from the published route." : "The published route remains active until you unpublish it."}
+              </p>}
+            </> : front ? <p className="hint">{saved ? "The saved route is ready to publish." : "Save a site configuration to publish it on the local Apache server."}</p>
+              : <p className="hint">Apache status is unavailable.</p>}
+            {changed && <p className="hint">Save your changes before publishing.</p>}
+            <div className="site-actions">
+              {publishNeeded && <button className="btn primary" type="button" disabled={!frontReady || changed || !!config.error}
+                onClick={publish}>{published ? "Apply saved site" : "Publish site"}</button>}
+              {published && <button className="btn" type="button" disabled={!frontReady}
+                onClick={() => frontAction(() => api.unpublish(projectId), "Site unpublished.")}>Unpublish</button>}
+            </div>
+            {states.front?.error && <p className="action-error" role="alert">{states.front.error}</p>}
+            {states.open?.error && <p className="action-error" role="alert">{states.open.error}</p>}
+          </section>
+
+          <section className="project-panel site-apache" aria-labelledby="site-apache-heading">
+            <h3 id="site-apache-heading">Shared Apache</h3>
+            {front && <>
+              <dl className="site-values">
+                <div><dt>Status</dt><dd>{front.state}</dd></div>
+                <div><dt>HTTP port</dt><dd className="mono">{front.httpPort}</dd></div>
+                <div><dt>HTTPS port</dt><dd className="mono">{front.httpsPort}</dd></div>
+              </dl>
+              {front.sites.length > 0 && <>
+                <p className="hint">Changing a publication restarts Apache and briefly interrupts its published sites.</p>
+                <button className="btn" type="button" disabled={!frontReady}
+                  onClick={() => frontAction(api.restartFront, "Apache restarted.")}>Restart Apache</button>
+              </>}
+            </>}
+          </section>
+        </div>
+      </div>
+      {busy && <p className="hint" role="status">{states.save?.pending ? "Saving site configuration…" : "Updating Apache…"}</p>}
+      {message && <p className="hint" role="status">{message}</p>}
+    </div>
+  );
+}

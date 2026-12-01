@@ -1,6 +1,7 @@
 //! The shared Apache process. Configuration is generated under the data directory
 //! and checked with `httpd -t` before it replaces the running file.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::net::TcpStream;
@@ -12,10 +13,10 @@ use std::time::{Duration, Instant};
 
 use stackyard_core::{
     accept_listen_port, create_ca, fingerprint, issue_leaf, label_resolves_to_loopback,
-    load_project_manifest, merge_hosts, module_directory, port_is_free, render_httpd, site_root,
-    upstream_for, Error, HttpdSpec, ListenPorts, Material, Outcome, PublicationRecord, Result,
-    SiteKind, SiteView, Store, Upstream, VirtualSite, DEFAULT_HTTPS_PORT, DEFAULT_HTTP_PORT,
-    RESTART_IMPACT, TRUST_FILE,
+    load_project_manifest, merge_hosts, module_directory, render_httpd, require_free, site_root,
+    upstream_for, Error, HttpdSpec, ListenPorts, Manifest, Material, Outcome, ProjectRecord,
+    PublicationRecord, Result, SiteKind, SiteView, Store, Upstream, VirtualSite,
+    DEFAULT_HTTPS_PORT, DEFAULT_HTTP_PORT, RESTART_IMPACT, TRUST_FILE,
 };
 
 use crate::group::{self, GroupProcess};
@@ -26,6 +27,12 @@ pub struct Front {
     data_dir: PathBuf,
     running: Mutex<Option<GroupProcess>>,
     orphan: Mutex<Option<(u32, String)>>,
+    applied: Mutex<Option<AppliedRoutes>>,
+}
+
+struct AppliedRoutes {
+    ports: ListenPorts,
+    upstream: HashMap<String, Upstream>,
 }
 
 impl Front {
@@ -34,6 +41,7 @@ impl Front {
             data_dir,
             running: Mutex::new(None),
             orphan: Mutex::new(None),
+            applied: Mutex::new(None),
         };
         front.note_orphan();
         front
@@ -49,12 +57,25 @@ impl Front {
 
     pub fn publish(&self, project_id: &str) -> Result<Outcome> {
         let (project, manifest) = load_project_manifest(&self.data_dir, project_id)?;
+        self.publish_manifest(project, manifest)
+    }
+
+    pub fn publish_reviewed(&self, project_id: &str, revision: &str) -> Result<Outcome> {
+        let store = Store::open(&self.data_dir)?;
+        let (project, manifest) =
+            stackyard_core::configuration::reviewed_site_manifest(&store, project_id, revision)?;
+        self.publish_manifest(project, manifest)
+    }
+
+    fn publish_manifest(&self, project: ProjectRecord, manifest: Manifest) -> Result<Outcome> {
         let site = manifest
             .site
-            .clone()
+            .as_ref()
             .ok_or_else(|| Error::InvalidManifest {
                 detail: "this project has no [site] table".to_string(),
             })?;
+        // Validate the requested route before compiling the previously published sites.
+        upstream_for(&manifest, Path::new(&project.root), None)?;
         let (mode, service_id, static_dir) = match &site.kind {
             SiteKind::Proxy { service_id } => ("proxy", service_id.clone(), String::new()),
             SiteKind::Static { root } => ("static", String::new(), root.clone()),
@@ -73,16 +94,27 @@ impl Front {
         }
         let record = PublicationRecord {
             project_id: project.id.clone(),
-            host: site.host,
+            host: site.host.clone(),
             mode: mode.to_string(),
+            declared_port: manifest.service(&service_id).map(|service| {
+                service
+                    .endpoint
+                    .as_ref()
+                    .map_or(service.port, |endpoint| endpoint.port)
+            }),
             service_id,
             static_dir,
         };
-        let mut rows = store.list_publications()?;
+        let previous = store.list_publications()?;
+        let mut rows = previous.clone();
         rows.retain(|row| row.project_id != record.project_id);
         rows.push(record.clone());
-        self.commit(&rows)?;
-        store.upsert_publication(&record)?;
+        let ports = self.ports()?;
+        self.commit(&rows, &ports)?;
+        if let Err(error) = store.upsert_publication(&record) {
+            self.restore_publications(&previous, &ports);
+            return Err(error);
+        }
         store.record_event("site_publish", &project.id)?;
         self.view()
     }
@@ -94,18 +126,25 @@ impl Front {
                 id: project_id.to_string(),
             });
         }
-        let rows: Vec<_> = store
-            .list_publications()?
-            .into_iter()
+        let previous = store.list_publications()?;
+        let rows: Vec<_> = previous
+            .iter()
             .filter(|row| row.project_id != project_id)
+            .cloned()
             .collect();
-        if rows.is_empty() {
-            self.stop_owned();
-            let _ = fs::remove_file(self.apache_dir().join("httpd.conf"));
-        } else {
-            self.commit(&rows)?;
+        if previous.len() == rows.len() {
+            return self.view();
         }
-        store.delete_publication(project_id)?;
+        let ports = self.ports()?;
+        if rows.is_empty() {
+            self.clear_live();
+        } else {
+            self.commit(&rows, &ports)?;
+        }
+        if let Err(error) = store.delete_publication(project_id) {
+            self.restore_publications(&previous, &ports);
+            return Err(error);
+        }
         store.record_event("site_unpublish", project_id)?;
         self.view()
     }
@@ -117,7 +156,7 @@ impl Front {
                 "no site is published, so Apache is not running".to_string(),
             ));
         }
-        self.commit(&rows)?;
+        self.commit(&rows, &self.ports()?)?;
         self.view()
     }
 
@@ -130,17 +169,22 @@ impl Front {
             ));
         }
         let current = self.ports()?;
-        for port in [http_port, https_port] {
-            if port != current.http && port != current.https && !port_is_free(port) {
-                stackyard_core::require_free(port)?;
-            }
-        }
+        let next = ListenPorts {
+            http: http_port,
+            https: https_port,
+        };
+        self.check_new_ports(&next, &current)?;
         let store = Store::open(&self.data_dir)?;
-        store.put("http_port", &http_port.to_string())?;
-        store.put("https_port", &https_port.to_string())?;
         let rows = store.list_publications()?;
-        if !rows.is_empty() && self.running.lock().expect("apache").is_some() {
-            self.commit(&rows)?;
+        let running = !rows.is_empty() && self.running_pid()?.is_some();
+        if running {
+            self.commit(&rows, &next)?;
+        }
+        if let Err(error) = store.put_front_ports(next.http, next.https) {
+            if running {
+                self.restore_publications(&rows, &current);
+            }
+            return Err(error);
         }
         self.view()
     }
@@ -210,15 +254,44 @@ impl Front {
 
     /// Replace the live config only when `httpd -t` accepts `text`.
     pub fn install_config_text(&self, text: &str) -> Result<()> {
-        self.swap_and_reload(text)
+        self.swap_and_reload(text, &self.ports()?)
     }
 
-    fn commit(&self, rows: &[PublicationRecord]) -> Result<()> {
-        let text = self.render(rows)?;
-        self.swap_and_reload(&text)
+    fn clear_live(&self) {
+        self.stop_owned();
+        *self.applied.lock().expect("applied Apache routes") = None;
+        let _ = fs::remove_file(self.apache_dir().join("httpd.conf"));
     }
 
-    fn swap_and_reload(&self, text: &str) -> Result<()> {
+    fn restore_publications(&self, rows: &[PublicationRecord], ports: &ListenPorts) {
+        if rows.is_empty() {
+            self.clear_live();
+        } else if let Err(error) = self.commit(rows, ports) {
+            eprintln!("restore Apache publications: {error}");
+        }
+    }
+
+    fn commit(&self, rows: &[PublicationRecord], ports: &ListenPorts) -> Result<()> {
+        let (text, upstream) = self.render(rows, ports)?;
+        self.swap_and_reload(&text, ports)?;
+        *self.applied.lock().expect("applied Apache routes") = Some(AppliedRoutes {
+            ports: ports.clone(),
+            upstream,
+        });
+        Ok(())
+    }
+
+    fn check_new_ports(&self, ports: &ListenPorts, current: &ListenPorts) -> Result<()> {
+        let active = self.running_pid()?.is_some() || self.orphan.lock().expect("orphan").is_some();
+        for port in [ports.http, ports.https] {
+            if !active || (port != current.http && port != current.https) {
+                require_free(port)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn swap_and_reload(&self, text: &str, ports: &ListenPorts) -> Result<()> {
         let httpd = self.httpd_binary()?;
         let dir = self.apache_dir();
         fs::create_dir_all(dir.join("logs"))
@@ -228,32 +301,57 @@ impl Front {
         let candidate = dir.join("candidate.conf");
         let live = dir.join("httpd.conf");
         let previous = dir.join("previous.conf");
+        let previous_ports = self
+            .applied
+            .lock()
+            .expect("applied Apache routes")
+            .as_ref()
+            .map(|applied| applied.ports.clone())
+            .unwrap_or(self.ports()?);
+        self.check_new_ports(ports, &previous_ports)?;
         fs::write(&candidate, text)
             .map_err(|source| Error::io("write candidate config", source))?;
         if let Err(err) = syntax_ok(&httpd, &candidate) {
             let _ = fs::remove_file(&candidate);
             return Err(err);
         }
-        if live.is_file() {
+        let was_active =
+            self.running_pid()?.is_some() || self.orphan.lock().expect("orphan").is_some();
+        let had_live = live.is_file();
+        if had_live {
             fs::copy(&live, &previous)
                 .map_err(|source| Error::io("keep previous config", source))?;
         }
-        fs::rename(&candidate, &live)
-            .map_err(|source| Error::io("install apache config", source))?;
-        if let Err(err) = self.reload(&httpd, &live) {
-            if previous.is_file() {
-                let _ = fs::copy(&previous, &live);
-                let _ = self.reload(&httpd, &live);
+        if let Err(source) = fs::rename(&candidate, &live) {
+            let _ = fs::remove_file(&candidate);
+            return Err(Error::io("install apache config", source));
+        }
+        if let Err(error) = self.reload(&httpd, &live, ports) {
+            if had_live {
+                fs::copy(&previous, &live)
+                    .map_err(|source| Error::io("restore previous Apache config", source))?;
+                if was_active {
+                    self.reload(&httpd, &live, &previous_ports)
+                        .map_err(|rollback| {
+                            Error::OperationFailed(format!(
+                                "{error} Apache rollback failed: {rollback}"
+                            ))
+                        })?;
+                }
             } else {
-                self.stop_owned();
+                let _ = fs::remove_file(&live);
             }
-            return Err(err);
+            return Err(error);
         }
         Ok(())
     }
 
-    fn reload(&self, httpd: &Path, conf: &Path) -> Result<()> {
+    fn reload(&self, httpd: &Path, conf: &Path, ports: &ListenPorts) -> Result<()> {
         self.stop_owned();
+        require_free(ports.http)?;
+        require_free(ports.https)?;
+        let pid_file = self.apache_dir().join("logs").join("httpd.pid");
+        let _ = fs::remove_file(&pid_file);
         let log = self.data_dir.join("logs").join("apache.log");
         if let Some(parent) = log.parent() {
             fs::create_dir_all(parent)
@@ -272,11 +370,25 @@ impl Front {
             &[],
             &log,
         )?;
-        let ports = self.ports()?;
         let started = Instant::now();
         let mut opened = false;
         while started.elapsed() < Duration::from_secs(8) {
-            if TcpStream::connect(("127.0.0.1", ports.http)).is_ok() {
+            match process.child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => {}
+                Err(source) => {
+                    process.request_stop();
+                    let _ = process.wait_timeout(Duration::from_secs(3));
+                    return Err(Error::io("check Apache startup", source));
+                }
+            }
+            let owned_pid = fs::read_to_string(&pid_file)
+                .ok()
+                .and_then(|text| text.trim().parse::<u32>().ok());
+            if owned_pid == Some(process.pid)
+                && TcpStream::connect(("127.0.0.1", ports.http)).is_ok()
+                && TcpStream::connect(("127.0.0.1", ports.https)).is_ok()
+            {
                 opened = true;
                 break;
             }
@@ -296,21 +408,28 @@ impl Front {
                 .rev()
                 .collect();
             return Err(Error::InvalidMessage(format!(
-                "Apache did not listen on 127.0.0.1:{}. {tail}",
-                ports.http
+                "Apache did not open loopback ports {} and {}. {tail}",
+                ports.http, ports.https
             )));
         }
-        fs::write(
+        if let Err(source) = fs::write(
             self.apache_dir().join(STATE_FILE),
             format!("{} {}", process.pid, process.identity),
-        )
-        .map_err(|source| Error::io("record apache identity", source))?;
+        ) {
+            process.request_stop();
+            let _ = process.wait_timeout(Duration::from_secs(3));
+            return Err(Error::io("record apache identity", source));
+        }
         *self.orphan.lock().expect("orphan") = None;
         *self.running.lock().expect("apache") = Some(process);
         Ok(())
     }
 
-    fn render(&self, rows: &[PublicationRecord]) -> Result<String> {
+    fn render(
+        &self,
+        rows: &[PublicationRecord],
+        ports: &ListenPorts,
+    ) -> Result<(String, HashMap<String, Upstream>)> {
         let httpd = self.httpd_binary()?;
         let module_dir = module_directory(&httpd).ok_or_else(|| {
             Error::InvalidMessage(format!(
@@ -323,100 +442,143 @@ impl Front {
             &module_dir,
             rows.iter().any(|row| row.mode == "php"),
         )?;
-        let ports = self.ports()?;
         let dir = self.apache_dir();
         let cert_dir = self.cert_dir();
         fs::create_dir_all(&cert_dir).map_err(|source| Error::io("create cert dir", source))?;
         let ca = self.ensure_ca()?;
         issue_to_disk(&ca, &cert_dir, "default.localhost")?;
         let mut sites = Vec::new();
+        let mut routes = HashMap::new();
         let store = Store::open(&self.data_dir)?;
         for row in rows {
             let Some(project) = store.get_project(&row.project_id)? else {
                 continue;
             };
             issue_to_disk(&ca, &cert_dir, &row.host)?;
-            let root = PathBuf::from(&project.root);
-            let upstream = if row.mode == "static" {
-                Upstream::Static {
-                    root: site_root(&root, &row.static_dir)?,
-                }
-            } else {
-                let live = live_port(&store, &row.project_id, &row.service_id);
-                match load_project_manifest(&self.data_dir, &row.project_id) {
-                    Ok((_, manifest)) => {
-                        // A previously published PHP root must never silently
-                        // become a static root after a manifest edit.
-                        if row.mode == "php"
-                            && !matches!(manifest.site.as_ref().map(|site| &site.kind), Some(SiteKind::Php { service_id, root }) if service_id == &row.service_id && root == &row.static_dir)
-                        {
-                            Upstream::Unavailable
-                        } else {
-                            upstream_for(&manifest, &root, live)?.1
-                        }
-                    }
-                    Err(_) => Upstream::Unavailable,
-                }
-            };
+            let upstream = self.published_upstream(&store, row, Path::new(&project.root));
+            routes.insert(row.project_id.clone(), upstream.clone());
             sites.push(VirtualSite {
                 host: row.host.clone(),
                 upstream,
             });
         }
         let mime = mime_types(&httpd);
-        render_httpd(&HttpdSpec {
+        let text = render_httpd(&HttpdSpec {
             server_root: dir.clone(),
             module_dir,
             modules,
             mime_types: mime,
-            ports,
+            ports: ports.clone(),
             log_dir: dir.join("logs"),
             empty_dir: dir.join("empty"),
             cert_dir,
             sites,
-        })
+        })?;
+        Ok((text, routes))
+    }
+
+    fn published_upstream(&self, store: &Store, row: &PublicationRecord, root: &Path) -> Upstream {
+        if row.mode == "static" {
+            return site_root(root, &row.static_dir)
+                .map_or(Upstream::Unavailable, |root| Upstream::Static { root });
+        }
+        let fallback = row.declared_port.or_else(|| {
+            // Older records use their saved service identifier for fixed-port compatibility.
+            let (_, manifest) = load_project_manifest(&self.data_dir, &row.project_id).ok()?;
+            let service = manifest.service(&row.service_id)?;
+            Some(
+                service
+                    .endpoint
+                    .as_ref()
+                    .map_or(service.port, |endpoint| endpoint.port),
+            )
+        });
+        let port = fallback
+            .filter(|port| *port >= 1024)
+            .or_else(|| live_port(store, &row.project_id, &row.service_id));
+        match (row.mode.as_str(), port) {
+            ("php", Some(port)) => {
+                site_root(root, &row.static_dir).map_or(Upstream::Unavailable, |root| {
+                    Upstream::FastCgi { port, root }
+                })
+            }
+            ("proxy", Some(port)) => Upstream::Proxy { port },
+            _ => Upstream::Unavailable,
+        }
+    }
+
+    fn running_pid(&self) -> Result<Option<u32>> {
+        let mut slot = self.running.lock().expect("apache");
+        let Some(process) = slot.as_mut() else {
+            return Ok(None);
+        };
+        if process
+            .child
+            .try_wait()
+            .map_err(|source| Error::io("check Apache state", source))?
+            .is_none()
+        {
+            Ok(Some(process.pid))
+        } else {
+            *slot = None;
+            let _ = fs::remove_file(self.apache_dir().join(STATE_FILE));
+            Ok(None)
+        }
     }
 
     fn view(&self) -> Result<Outcome> {
         let ports = self.ports()?;
         let store = Store::open(&self.data_dir)?;
-        let (state, pid) = if let Some(process) = self.running.lock().expect("apache").as_ref() {
-            ("running".to_string(), Some(process.pid))
-        } else if let Some((pid, _)) = *self.orphan.lock().expect("orphan") {
-            ("orphaned".to_string(), Some(pid))
+        let running_pid = self.running_pid()?;
+        let (state, pid) = if let Some(pid) = running_pid {
+            ("running", Some(pid))
+        } else if let Some((pid, _)) =
+            self.orphan
+                .lock()
+                .expect("orphan")
+                .as_ref()
+                .filter(|(pid, identity)| {
+                    group::process_identity(*pid).as_deref() == Some(identity.as_str())
+                })
+        {
+            ("orphaned", Some(*pid))
         } else {
-            ("stopped".to_string(), None)
+            ("stopped", None)
         };
+        let applied = self.applied.lock().expect("applied Apache routes");
+        let routes = applied.as_ref().filter(|_| running_pid.is_some());
         let mut sites = Vec::new();
         for row in store.list_publications()? {
-            let upstream = match row.mode.as_str() {
-                "static" => row.static_dir.clone(),
-                "php" => {
-                    if let Some(port) = live_port(&store, &row.project_id, &row.service_id) {
-                        format!("fcgi://127.0.0.1:{port} ({})", row.static_dir)
-                    } else {
-                        "PHP backend not running (503; source protected)".to_string()
-                    }
+            let route = routes.and_then(|value| value.upstream.get(&row.project_id));
+            let (upstream, routed_port) = match route {
+                Some(Upstream::Proxy { port }) => (format!("127.0.0.1:{port}"), Some(*port)),
+                Some(Upstream::FastCgi { port, .. }) => {
+                    (format!("fcgi://127.0.0.1:{port}"), Some(*port))
                 }
-                _ => {
-                    if let Some(port) = live_port(&store, &row.project_id, &row.service_id) {
-                        format!("127.0.0.1:{port}")
-                    } else {
-                        "not running".to_string()
-                    }
-                }
+                Some(Upstream::Static { .. }) => (row.static_dir.clone(), None),
+                Some(Upstream::Unavailable) => ("No upstream is routed (503)".into(), None),
+                None => ("No active route confirmed".into(), None),
             };
+            let live = live_port(&store, &row.project_id, &row.service_id);
+            let route_changed = row.mode != "static"
+                && running_pid.is_some()
+                && live.is_some()
+                && live != routed_port;
             sites.push(SiteView {
                 project_id: row.project_id,
                 host: row.host.clone(),
                 mode: row.mode,
                 upstream,
+                service_id: row.service_id,
+                document_root: row.static_dir,
+                declared_port: row.declared_port,
+                route_changed,
                 http_url: format!("http://{}:{}/", row.host, ports.http),
                 https_url: format!("https://{}:{}/", row.host, ports.https),
             });
         }
         Ok(Outcome::Front {
-            state,
+            state: state.into(),
             pid,
             http_port: ports.http,
             https_port: ports.https,
@@ -576,8 +738,12 @@ fn mime_types(httpd: &Path) -> Option<PathBuf> {
             return Some(path);
         }
     }
-    let system = PathBuf::from("/etc/mime.types");
-    system.is_file().then_some(system)
+    [
+        PathBuf::from("/etc/mime.types"),
+        PathBuf::from("/etc/apache2/mime.types"),
+    ]
+    .into_iter()
+    .find(|path| path.is_file())
 }
 
 fn load_lines(httpd: &Path, module_dir: &Path, php_sites: bool) -> Result<Vec<(String, String)>> {
@@ -594,6 +760,7 @@ fn load_lines(httpd: &Path, module_dir: &Path, php_sites: bool) -> Result<Vec<(S
     };
     let modules = [
         mpm,
+        ("unixd_module", "mod_unixd.so", "mod_unixd"),
         ("log_config_module", "mod_log_config.so", "mod_log_config"),
         ("authn_core_module", "mod_authn_core.so", "mod_authn_core"),
         ("authz_core_module", "mod_authz_core.so", "mod_authz_core"),

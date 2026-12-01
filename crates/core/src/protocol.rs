@@ -232,6 +232,18 @@ pub enum Command {
         operation_id: String,
     },
     FrontStatus,
+    InspectProjectSite {
+        project_id: String,
+    },
+    SaveProjectSite {
+        project_id: String,
+        revision: String,
+        site: Option<crate::configuration::ConfigSite>,
+    },
+    PublishReviewedSite {
+        project_id: String,
+        revision: String,
+    },
     PublishProject {
         project_id: String,
     },
@@ -449,6 +461,9 @@ pub enum Outcome {
     ConfigReview {
         review: Box<crate::configuration::ConfigReview>,
     },
+    SiteInspection {
+        inspection: crate::configuration::SiteInspection,
+    },
     ProjectForgotten {
         project_id: String,
     },
@@ -558,6 +573,14 @@ pub struct SiteView {
     pub host: String,
     pub mode: String,
     pub upstream: String,
+    #[serde(default)]
+    pub service_id: String,
+    #[serde(default)]
+    pub document_root: String,
+    #[serde(default)]
+    pub declared_port: Option<u16>,
+    #[serde(default)]
+    pub route_changed: bool,
     pub http_url: String,
     pub https_url: String,
 }

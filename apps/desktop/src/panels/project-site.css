@@ -1,0 +1,69 @@
+.site-form {
+  margin-bottom: 0;
+}
+
+.site-fields {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.site-fields .hint {
+  margin: 0;
+}
+
+.site-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.site-values {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.site-values > div {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.site-values dt {
+  color: var(--muted);
+}
+
+.site-values dd {
+  margin: 0;
+}
+
+.site-links {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  margin-bottom: 12px;
+}
+
+.site-url {
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-align: left;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+.site-url:disabled {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.site-apache {
+  margin-top: var(--gap);
+}
