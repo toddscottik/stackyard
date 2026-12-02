@@ -128,6 +128,10 @@ and remaining macOS acceptance are recorded in [Stage 11 evidence](evidence/S11-
 
 Reviewed on 6 November 2026. [Stage 12 evidence](evidence/S12-IMPORT.md)
 
+The elevated Windows CI fix for the forget regression passed local
+workspace tests. Hosted verification is pending.
+[Stage 12.4 CI follow-up](IMPLEMENTATION_STATUS.md#stage-124-ci-follow-up--2-december-2026).
+
 ## Stage 13.2 dependency feedback follow-up
 
 The Dependencies panel shows the install inputs and current task output,

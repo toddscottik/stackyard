@@ -244,6 +244,18 @@ paths after forget, and the native run verified SQLite data preservation.
 Stage 13.1 is next on the Windows baseline. Native macOS acceptance remains
 pending. [Stage 12 acceptance](evidence/S12-IMPORT.md)
 
+## Stage 12.4 CI follow-up — 2 December 2026
+
+The forget integration test now checks recorded starting and running states
+through engine IPC without launching a project command. An engine unit test
+checks that forgetting remains blocked until a cancelled task finishes.
+The integration test still verifies source, log, and SQLite data retention.
+`cargo test --workspace --offline` passed on Windows 10 Pro build 19045 x64
+with Rust 1.99.1. `cargo clippy --workspace --all-targets --offline -- -D warnings`,
+formatting, and `git diff --check` passed. The Cargo target grew from 16.23
+to 17.13 GiB, stage artifacts stayed the same size, and both forget tests
+cleaned up their disposable profiles. Hosted verification is pending.
+
 ## Stage 13.4 coordinator handoff — 1 December 2026
 
 Components exposes separate runtime and tool updates with side-by-side

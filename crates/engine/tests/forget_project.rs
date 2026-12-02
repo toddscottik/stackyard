@@ -5,8 +5,9 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use stackyard_core::{
-    disposable_dir, plain_path, prepare_data_dir, roundtrip, sqlite_read, Command, DbBindingRecord,
-    DbInstanceRecord, Outcome, PublicationRecord, Store,
+    append_log, disposable_dir, plain_path, prepare_data_dir, roundtrip, service_log_path,
+    sqlite_read, Command, DbBindingRecord, DbInstanceRecord, Outcome, ProcessRecord,
+    PublicationRecord, ServiceObservationRecord, Store,
 };
 
 const ID: &str = "forget-fixture";
@@ -110,46 +111,37 @@ async fn forget_refuses_active_work_and_detaches_only_the_stopped_project() {
         })
         .await;
 
-    let Outcome::Task { id, .. } = engine
-        .call(Command::Exec {
+    let store = Store::open(&engine.dir).unwrap();
+    // Exercise the persisted stop guard on elevated test runners as well.
+    let mut process = ProcessRecord {
+        project_id: ID.into(),
+        service_id: "web".into(),
+        state: "starting".into(),
+        pid: None,
+        process_group: None,
+        started_at: None,
+        identity: None,
+        port: None,
+        exit_code: None,
+        detail: String::new(),
+    };
+    store.upsert_process(&process).unwrap();
+    engine.assert_refused("starting (service web)").await;
+
+    process.state = "running".into();
+    store.upsert_process(&process).unwrap();
+    store
+        .upsert_service_observation(&ServiceObservationRecord {
             project_id: ID.into(),
             service_id: "web".into(),
-            args: vec!["node".into(), "worker".into()],
+            readiness_state: "ready".into(),
+            http_status: None,
         })
-        .await
-    else {
-        panic!("expected exec task");
-    };
-    let marker = root.join("worker-env.txt");
-    wait_for(|| async { marker.is_file() }).await;
-    engine.assert_refused("operations are still active").await;
-    engine
-        .call(Command::DepCancel {
-            operation_id: id.clone(),
-        })
-        .await;
-    wait_for(|| async {
-        matches!(
-            engine.call(Command::DepStatus { operation_id: id.clone() }).await,
-            Outcome::Task { state, .. } if state == "cancelled"
-        )
-    })
-    .await;
+        .unwrap();
+    let log = service_log_path(&engine.dir, ID, "web");
+    append_log(&log, b"fixture service log").unwrap();
 
-    engine
-        .call(Command::StartProject {
-            project_id: ID.into(),
-        })
-        .await;
-    engine.assert_refused("operations are still active").await;
-    wait_for(|| async {
-        matches!(
-            engine.call(Command::ProjectStatus { project_id: ID.into() }).await,
-            Outcome::Project { project } if project.services[0].state == "running"
-        )
-    })
-    .await;
-    engine.assert_refused("operations are still active").await;
+    engine.assert_refused("running (service web)").await;
     engine
         .call(Command::StopProject {
             project_id: ID.into(),
@@ -162,7 +154,6 @@ async fn forget_refuses_active_work_and_detaches_only_the_stopped_project() {
             path: "project.sqlite".into(),
         })
         .await;
-    let store = Store::open(&engine.dir).unwrap();
     let publication = PublicationRecord {
         project_id: ID.into(),
         host: "forget-fixture.localhost".into(),
@@ -214,8 +205,6 @@ async fn forget_refuses_active_work_and_detaches_only_the_stopped_project() {
         })
         .unwrap();
     let sqlite = store.get_sqlite(ID).unwrap().unwrap();
-    let log = stackyard_core::service_log_path(&engine.dir, ID, "web");
-    assert!(log.is_file());
     assert!(
         matches!(engine.call(forget()).await, Outcome::ProjectForgotten { project_id } if project_id == ID)
     );
@@ -240,7 +229,7 @@ async fn forget_refuses_active_work_and_detaches_only_the_stopped_project() {
         MANIFEST
     );
     assert_eq!(fs::read(root.join("message.txt")).unwrap(), b"source");
-    assert!(log.is_file());
+    assert_eq!(fs::read(&log).unwrap(), b"fixture service log");
     for path in [environment, profile] {
         assert_eq!(fs::read(path.join("retained")).unwrap(), b"local state");
     }

@@ -30,3 +30,45 @@ pub fn forget_project(
     supervisor.clear_stop_flags(project_id);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use stackyard_core::{disposable_dir, prepare_data_dir, ProjectRecord};
+
+    use super::*;
+    use crate::supervisor;
+
+    #[test]
+    fn forget_waits_for_active_task_to_finish_after_cancellation() {
+        let data = prepare_data_dir(&disposable_dir("forget-task")).unwrap();
+        let store = Store::open(&data).unwrap();
+        let tasks = TaskBoard::new();
+        let supervisor = supervisor::new(data.clone());
+        let project_id = "fixture";
+        store
+            .insert_project(&ProjectRecord {
+                id: project_id.into(),
+                name: project_id.into(),
+                root: data.join("project").display().to_string(),
+            })
+            .unwrap();
+
+        let (id, _) = tasks.start("fixture task".into(), project_id);
+        let assert_busy = || {
+            assert!(matches!(
+                forget_project(&store, &tasks, &supervisor, project_id),
+                Err(Error::ProjectBusy { id, .. }) if id == project_id
+            ));
+            assert!(store.get_project(project_id).unwrap().is_some());
+        };
+        assert_busy();
+        assert!(tasks.cancel(&id));
+        assert_busy();
+        tasks.finish(&id, "cancelled", "cancelled");
+
+        forget_project(&store, &tasks, &supervisor, project_id).unwrap();
+        assert!(store.get_project(project_id).unwrap().is_none());
+        drop(store);
+        std::fs::remove_dir_all(data).unwrap();
+    }
+}
