@@ -1,6 +1,6 @@
 {
-  "revision": 3,
-  "note": "Publisher-verified target artifacts. Windows PHP/Composer/memcached extensions checked 4 November 2026; managed Memcached requires the engine exclusive-TCP/private-Unix-socket provider, never direct binary TCP mode. Mac Node/Python/uv/pnpm retain 3 November evidence; Mac servers/PHP remain unapproved.",
+  "revision": 4,
+  "note": "Publisher-verified target artifacts. The unofficial Windows Memcached 1.6.8 server archive was withdrawn pending review of an antivirus detection. The PHP memcached client is a separate package. Mac Node/Python/uv/pnpm retain 3 November evidence; Mac servers/PHP remain unapproved.",
   "news": [
     {
       "id": "upstream-releases-are-not-packages",
@@ -222,21 +222,6 @@
       "version_args": [
         "-n",
         "-v"
-      ]
-    },
-    {
-      "id": "memcached-1.6.8-windows-x64",
-      "kind": "server",
-      "name": "memcached",
-      "version": "1.6.8",
-      "target": "windows-x64",
-      "format": "zip",
-      "url": "https://github.com/jefyt/memcached-windows/releases/download/1.6.8_mingw_libressl/memcached-1.6.8-win64-mingw.zip",
-      "sha256": "48ec62cef718f0d73698414b783c0e4a69821013553ca00afe0eed324eb5994b",
-      "digest_source": "https://api.github.com/repos/jefyt/memcached-windows/releases/tags/1.6.8_mingw_libressl",
-      "launch": "memcached-1.6.8-win64-mingw/bin/memcached.exe",
-      "version_args": [
-        "-h"
       ]
     }
   ]

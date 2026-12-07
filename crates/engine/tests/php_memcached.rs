@@ -413,6 +413,12 @@ try {
 
 #[tokio::test]
 async fn verified_native_cache_php_profiles_and_patch_update() {
+    let Ok(server) = stackyard_core::find_package("memcached-1.6.8-windows-x64") else {
+        eprintln!(
+            "SKIPPED native PHP memcached acceptance: the Windows server archive is withdrawn"
+        );
+        return;
+    };
     let names = [
         "STACKYARD_TEST_PHP8511_ARCHIVE",
         "STACKYARD_TEST_PHP8512_ARCHIVE",
@@ -457,7 +463,7 @@ async fn verified_native_cache_php_profiles_and_patch_update() {
         &stackyard_core::Progress::new(),
     )
     .unwrap();
-    let server = install(&engine.dir, "memcached-1.6.8-windows-x64", &archives[4]);
+    let server = install(&engine.dir, &server.id, &archives[4]);
     select(&engine.dir, "default", &old_php.id).await;
     let Outcome::Caches { instances } = roundtrip(
         &engine.dir,

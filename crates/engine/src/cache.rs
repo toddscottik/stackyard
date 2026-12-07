@@ -199,6 +199,7 @@ impl Caches {
         {
             return Err(error("select an installed Memcached package for this native target; explicit existing references are allowed"));
         }
+        stackyard_core::memcached::require_memcached_server(&package)?;
         Ok(package)
     }
 

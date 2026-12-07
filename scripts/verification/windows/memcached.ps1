@@ -3,12 +3,15 @@ param(
     [string]$ArtifactRoot = "$PSScriptRoot/../../../.artifacts/S8A-MEMCACHED"
 )
 if($Action -eq 'Help') {
-    Write-Output 'Legacy raw TCP negative probe. Help performs no writes/downloads. Use -Action Verify to reproduce the rejected native TCP binding behavior. Use memcached-native.ps1 -Action Verify for accepted guarded-provider tests.'
+    Write-Output 'Legacy raw TCP negative probe. The Windows Memcached 1.6.8 artifact is withdrawn and Verify requires it to be approved in the catalog.'
     exit 0
 }
 $ErrorActionPreference = 'Stop'
-$artifactUrl = 'https://github.com/jefyt/memcached-windows/releases/download/1.6.8_mingw_libressl/memcached-1.6.8-win64-mingw.zip'
-$expectedSha256 = '48ec62cef718f0d73698414b783c0e4a69821013553ca00afe0eed324eb5994b'
+$catalog = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../../catalog/packages.json') -Raw | ConvertFrom-Json
+$package = $catalog.packages | Where-Object id -eq 'memcached-1.6.8-windows-x64'
+if (!$package) { throw 'The Windows Memcached 1.6.8 artifact is withdrawn pending antivirus review.' }
+$artifactUrl = $package.url
+$expectedSha256 = $package.sha256
 $taskRoot = [IO.Path]::GetFullPath($ArtifactRoot)
 $allowedRoot = [IO.Path]::GetFullPath("$PSScriptRoot/../../../.artifacts/S8A-MEMCACHED")
 if($taskRoot -ne $allowedRoot -and !$taskRoot.StartsWith($allowedRoot.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)) {throw 'Artifact root must stay in the disposable S8A-MEMCACHED directory'}

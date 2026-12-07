@@ -1,5 +1,9 @@
 # Package and platform verification
 
+## Windows Memcached server withdrawal — 7 December 2026
+
+Catalog revision 4 withdraws the unofficial Memcached 1.6.8 Windows server archive after 360 Total Security flagged a bundled executable. Stackyard refuses the previously managed archive and its known server binary. The PHP memcached client and the separately running endpoint probe remain available. [Windows antivirus report](evidence/S17-2-WINDOWS.md#antivirus-report)
+
 ## Stage 8A update — 4 November 2026
 
 Windows PHP 8.5.12-1 NTS VS17 x64 and Composer 2.11.1 matched their publisher SHA256 pins and launched. Both now have Windows catalog entries. Managed relocation and real project/profile/Composer/Apache proxy checks are recorded in [S8A-INTEGRATE](evidence/S8A-INTEGRATE.md); exact URLs, digests and CLI/CGI ABI evidence are in [S8A-ARTIFACTS](evidence/S8A-ARTIFACTS.md). No system PHP configuration was modified.

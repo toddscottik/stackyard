@@ -1,16 +1,26 @@
 //! Explicit endpoint checks only: this module never adopts or stops a server.
 
-use std::io::{Read, Write};
+use std::fs::File;
+use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{Error, Result};
 
 const MAX_LINE: usize = 512;
 const PROBE_VALUE: &str = "stackyard-cache-probe";
 const PROBE_TTL: u32 = 30;
+const WITHDRAWN_WINDOWS_PACKAGE: &str = "memcached-1.6.8-windows-x64";
+const WITHDRAWN_WINDOWS_ARCHIVE_SHA256: &str =
+    "48ec62cef718f0d73698414b783c0e4a69821013553ca00afe0eed324eb5994b";
+const WITHDRAWN_WINDOWS_SERVER_SHA256: &str =
+    "b2a34f872533109faf102df1ee1c3bb64c6f74683cb55b037f1f30520b31f564";
+const WINDOWS_WITHDRAWAL: &str =
+    "The Windows Memcached 1.6.8 server archive was withdrawn pending review of an antivirus detection.";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -28,14 +38,35 @@ pub struct MemcachedProbe {
     pub cleanup_verified: bool,
 }
 
-/// Windows uses the guarded engine provider. Other targets require independent
-/// artifact/dependency/relocation evidence, not inference from Windows.
 pub fn managed_memcached_unavailable(target: &str) -> Option<&'static str> {
     match target {
-        "windows-x64" => None,
+        "windows-x64" => Some(WINDOWS_WITHDRAWAL),
         "macos-arm64" => Some("Homebrew publishes a Sonoma arm64 Memcached bottle, but its libevent/OpenSSL dependency closure, relocation and macOS 14.5 launch are unverified. Managed installation is unavailable; an existing endpoint is separate."),
         _ => Some("No approved Memcached server artifact for this target."),
     }
+}
+
+pub fn require_memcached_server(package: &crate::PackageRecord) -> Result<()> {
+    if package.target != "windows-x64" {
+        return Ok(());
+    }
+    let withdrawn = || Error::InvalidMessage(WINDOWS_WITHDRAWAL.into());
+    if package.id == WITHDRAWN_WINDOWS_PACKAGE
+        || package.digest.as_deref() == Some(WITHDRAWN_WINDOWS_ARCHIVE_SHA256)
+    {
+        return Err(withdrawn());
+    }
+    // Older data can also contain an explicit reference to the same executable.
+    let path = Path::new(&package.launch);
+    let mut file =
+        File::open(path).map_err(|source| Error::io("open Memcached executable", source))?;
+    let mut hasher = Sha256::new();
+    io::copy(&mut file, &mut hasher)
+        .map_err(|source| Error::io("hash Memcached executable", source))?;
+    if hex::encode(hasher.finalize()) == WITHDRAWN_WINDOWS_SERVER_SHA256 {
+        return Err(withdrawn());
+    }
+    Ok(())
 }
 
 fn failed(detail: impl AsRef<str>) -> Error {
@@ -410,7 +441,34 @@ mod tests {
             Duration::ZERO
         )
         .is_err());
-        assert!(managed_memcached_unavailable("windows-x64").is_none());
+        assert!(managed_memcached_unavailable("windows-x64").is_some());
         assert!(managed_memcached_unavailable("macos-arm64").is_some());
+    }
+
+    #[test]
+    fn withdrawn_windows_server_cannot_be_installed_or_started() {
+        assert!(crate::catalog::find_package(WITHDRAWN_WINDOWS_PACKAGE).is_err());
+        let mut existing = crate::PackageRecord {
+            id: WITHDRAWN_WINDOWS_PACKAGE.into(),
+            kind: "server".into(),
+            name: "memcached".into(),
+            version: "1.6.8".into(),
+            target: "windows-x64".into(),
+            source: "managed".into(),
+            path: String::new(),
+            launch: String::new(),
+            digest: None,
+            removable: true,
+        };
+        assert!(require_memcached_server(&existing)
+            .unwrap_err()
+            .to_string()
+            .contains(WINDOWS_WITHDRAWAL));
+        existing.id = "renamed-reference".into();
+        existing.digest = Some(WITHDRAWN_WINDOWS_ARCHIVE_SHA256.into());
+        assert!(require_memcached_server(&existing)
+            .unwrap_err()
+            .to_string()
+            .contains(WINDOWS_WITHDRAWAL));
     }
 }

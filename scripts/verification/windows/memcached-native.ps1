@@ -6,6 +6,7 @@
   downloaded publisher-pinned archives, then invokes the repository Rust native
   integration test. The engine owns its exclusive TCP listener and native
   private-socket process; this wrapper does not implement another provider.
+  Verify is unavailable while the Windows Memcached 1.6.8 catalog entry is withdrawn.
 #>
 [CmdletBinding()]
 param(
@@ -21,6 +22,7 @@ if($Action -eq 'Help') {
     Write-Output @'
 S8A-NATIVE-CACHE engine-managed native acceptance
 Help (default): no writes, downloads or process launches.
+Verify is unavailable while the Windows Memcached 1.6.8 catalog entry is withdrawn.
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verification/windows/memcached-native.ps1 -Action Verify
 Verify requires the publisher-checked PHP8.5.11/8.5.12, ServBay extension8.5.11/
 8.5.12 and jefyt server ZIPs cached by the Stage8A probes. Optional archive
@@ -36,6 +38,9 @@ Result: .artifacts/S8A-NATIVE-CACHE/native-provider/result.json by default.
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $repository=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+$catalog=Get-Content -LiteralPath (Join-Path $repository 'catalog/packages.json') -Raw | ConvertFrom-Json
+$serverPackage=$catalog.packages | Where-Object id -eq 'memcached-1.6.8-windows-x64'
+if(-not $serverPackage){throw 'The Windows Memcached 1.6.8 artifact is withdrawn pending antivirus review.'}
 $allowed=[IO.Path]::GetFullPath((Join-Path $repository '.artifacts/S8A-NATIVE-CACHE'))
 if(-not $ArtifactRoot){$ArtifactRoot=Join-Path $allowed 'native-provider'}
 $ArtifactRoot=[IO.Path]::GetFullPath($ArtifactRoot)
@@ -65,7 +70,7 @@ try{
         @{name='PHP8.5.12';env='STACKYARD_TEST_PHP8512_ARCHIVE';path=$Php8512Archive;sha256='2a36a2edcb7a5b9252f638fd5e4cf84d7f6e066092654220dc0b63e5cf4e9723'},
         @{name='ServBay8511';env='STACKYARD_TEST_MEMCACHED_EXTENSION8511_ARCHIVE';path=$Extension8511Archive;sha256='8011ec199c0b714e2c9a15b0355abe0e93117e1e09f46f486cff4463a6cb9348'},
         @{name='ServBay8512';env='STACKYARD_TEST_MEMCACHED_EXTENSION8512_ARCHIVE';path=$Extension8512Archive;sha256='b2e21593123c4e53930b8afb4a6686e4e9f9d8481caccff43c545679992e58c9'},
-        @{name='Memcached1.6.8';env='STACKYARD_TEST_MEMCACHED_SERVER_ARCHIVE';path=$ServerArchive;sha256='48ec62cef718f0d73698414b783c0e4a69821013553ca00afe0eed324eb5994b'}
+        @{name='Memcached1.6.8';env='STACKYARD_TEST_MEMCACHED_SERVER_ARCHIVE';path=$ServerArchive;sha256=$serverPackage.sha256}
     )
     $start=New-Object Diagnostics.ProcessStartInfo
     $start.FileName=(Get-Command cargo -CommandType Application -ErrorAction Stop).Source
