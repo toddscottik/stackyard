@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, type CatalogItem, type Installed, type Databases, type DbCreatePlan, type Project } from "../api";
 import { useAction } from "../useAction";
 import { ConfirmAction } from "../ConfirmAction";
+import { PostgresSetup } from "./PostgresSetup";
 import "./databases.css";
 
 export function databaseEngineName(engine: string) {
@@ -15,6 +16,7 @@ export function databasePort(input: string, maximum = 65535) {
 
 export function DatabasesScreen({
   databases, packages, catalog, projects, desktop, inventoryReady, onDatabases, onInstall, onActivity, onRefresh,
+  showPostgresSetup, onManageComponents,
 }: {
   databases: Databases | null;
   packages: Installed[];
@@ -26,6 +28,8 @@ export function DatabasesScreen({
   onInstall: (item: CatalogItem) => Promise<void>;
   onActivity: () => void;
   onRefresh: () => void;
+  showPostgresSetup: boolean;
+  onManageComponents: () => void;
 }) {
   const { states, run } = useAction();
   const [packageId, setPackageId] = useState("");
@@ -99,6 +103,7 @@ export function DatabasesScreen({
         {inventoryReady && installed.length + downloadable.length === 0 && <p className="empty">
           No MySQL or PostgreSQL server packages are available here. Record an existing installation in Components to use it.
         </p>}
+        {showPostgresSetup && <PostgresSetup onManageComponents={onManageComponents} />}
         {inventoryReady && installed.length + downloadable.length > 0 && <form onSubmit={(event) => {
           event.preventDefault();
           if (disabled || !packageId || requestedPort === null) return;

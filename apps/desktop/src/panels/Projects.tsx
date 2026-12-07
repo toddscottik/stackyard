@@ -64,6 +64,7 @@ type WorkspaceProps = {
   onDatabaseRefresh: () => void;
   onManageDatabaseInstances: () => void;
   onManageComponents: () => void;
+  showPostgresSetup: boolean;
   onWebSettings: () => void;
 };
 
@@ -199,7 +200,7 @@ type Tab = typeof tabs[number];
 
 function Workspace({ project, heading, engineId, packages, packagesReady, front, frontError, refreshFront, enabled, visible, onFront, onProject, refreshProjects,
   activity, onActivity, lifecycle, onLifecycle, onForget, databases, databaseError, databaseLoading, onDatabases, onDatabaseRefresh,
-  onManageDatabaseInstances, onManageComponents, onWebSettings }: WorkspaceProps & {
+  onManageDatabaseInstances, onManageComponents, showPostgresSetup, onWebSettings }: WorkspaceProps & {
   heading: Ref<HTMLHeadingElement>;
   onForget: (id: string) => void;
   lifecycle?: { pending: boolean; error: string };
@@ -285,7 +286,8 @@ function Workspace({ project, heading, engineId, packages, packagesReady, front,
             <DatabaseTransfers projectId={project.id} databases={databases} enabled={enabled && visible}
               activity={activity} onActivity={onActivity} />
             <ProjectDatabases projectId={project.id} services={project.services} databases={databases} enabled={enabled && visible}
-              onDatabases={onDatabases} onManageInstances={onManageDatabaseInstances} onRefresh={onDatabaseRefresh} />
+              onDatabases={onDatabases} onManageInstances={onManageDatabaseInstances} onRefresh={onDatabaseRefresh}
+              showPostgresSetup={showPostgresSetup} onManageComponents={onManageComponents} />
             </>}
           </> : null}
           {tab === item && item === "Logs" ? <Logs projectId={project.id} services={project.services} enabled={enabled && visible} /> : null}

@@ -3,6 +3,7 @@ import { api, errorText, type CatalogItem, type Installed, type Project, type Cr
 import { forgetPreference, recalled, remember } from "../preferences";
 import { useResource } from "../useResource";
 import type { ActivityController } from "./Activity";
+import { PostgresSetup } from "./PostgresSetup";
 import "./create-project.css";
 
 type Props = {
@@ -14,8 +15,10 @@ type Props = {
   activity: ActivityController;
   onGenerated: (project: Project) => void;
   onPackagesChanged: () => void;
-  onOpenProject: (id: string) => void;
+  onOpenProject: (id: string, tab?: "Overview" | "Databases") => void;
   onActivity: () => void;
+  showPostgresSetup: boolean;
+  onManageComponents: () => void;
 };
 
 type Step = "details" | "runtime" | "review" | "progress" | "ready";
@@ -48,7 +51,8 @@ function validProjectName(value: string) {
   return slugPattern.test(name) && !reserved;
 }
 
-export function CreateProject({ dataDir, enabled, packages, catalog, inventoryReady, activity, onGenerated, onPackagesChanged, onOpenProject, onActivity }: Props) {
+export function CreateProject({ dataDir, enabled, packages, catalog, inventoryReady, activity, onGenerated, onPackagesChanged,
+  onOpenProject, onActivity, showPostgresSetup, onManageComponents }: Props) {
   const starterCatalog = useResource(api.recipes, { enabled });
   const recipes = starterCatalog.error ? [] : starterCatalog.value ?? [];
   const attemptKey = dataDir ? `create-attempt-v1.${dataDir}` : "";
@@ -269,6 +273,7 @@ export function CreateProject({ dataDir, enabled, packages, catalog, inventoryRe
   return <section className="create-project" aria-labelledby="create-project-heading">
     <div className="create-heading"><div><h2 id="create-project-heading">New project</h2>
       <p className="hint">Review the starter files before generating the project.</p></div></div>
+    {showPostgresSetup && <PostgresSetup onManageComponents={onManageComponents} />}
     {step !== "ready" && <div className="create-review-stack">
       <section className="create-card" aria-labelledby="create-location-heading">
         <h3 id="create-location-heading">Location and starter</h3>
@@ -363,6 +368,8 @@ export function CreateProject({ dataDir, enabled, packages, catalog, inventoryRe
           onClick={() => void installDependencies()}>{busy === "install" ? "Starting…" : "Install dependencies"}</button>}
         <button type="button" className={dependenciesInstalled ? "btn primary" : "btn"}
           disabled={draftLocked} onClick={() => onOpenProject(created.id)}>Open project</button>
+        <button type="button" className="btn" disabled={draftLocked}
+          onClick={() => onOpenProject(created.id, "Databases")}>Set up a database</button>
         <button type="button" className="btn" disabled={draftLocked} onClick={() => edit(() => setName(""))}>Create another</button>
       </div>
     </section>}

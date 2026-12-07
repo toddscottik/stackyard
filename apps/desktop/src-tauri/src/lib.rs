@@ -73,6 +73,7 @@ pub fn run() {
             commands::unpublish_project,
             commands::restart_front,
             commands::open_site,
+            commands::open_postgres_downloads,
             commands::databases_status,
             commands::database_plan_create,
             commands::database_create,

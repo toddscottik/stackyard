@@ -13,7 +13,8 @@ export type Section = keyof typeof sections;
 
 const sectionIds = Object.keys(sections) as Section[];
 const compactLayout = "(max-width: 1100px)";
-export const shortcutModifier = typeof navigator !== "undefined" && /Mac/.test(navigator.platform) ? "Command" : "Ctrl";
+export const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
+export const shortcutModifier = isMac ? "Command" : "Ctrl";
 const shortcutAriaModifier = shortcutModifier === "Command" ? "Meta" : "Control";
 
 export function Shell({

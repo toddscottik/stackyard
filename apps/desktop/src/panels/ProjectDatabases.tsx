@@ -3,8 +3,10 @@ import { api, type Databases, type DbCredentials, type Project } from "../api";
 import { useAction } from "../useAction";
 import { databaseEngineName, databasePort } from "./Databases";
 import { ServiceDatabaseMappings } from "./ServiceDatabaseMappings";
+import { PostgresSetup } from "./PostgresSetup";
 
-export function ProjectDatabases({ projectId, services, databases, enabled, onDatabases, onManageInstances, onRefresh }: {
+export function ProjectDatabases({ projectId, services, databases, enabled, onDatabases, onManageInstances, onRefresh,
+  showPostgresSetup, onManageComponents }: {
   projectId: string;
   services: Project["services"];
   databases: Databases | null;
@@ -12,6 +14,8 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
   onDatabases: (view: Databases) => void;
   onManageInstances: () => void;
   onRefresh: () => void;
+  showPostgresSetup: boolean;
+  onManageComponents: () => void;
 }) {
   const { states, run } = useAction();
   const [instanceId, setInstanceId] = useState("");
@@ -89,6 +93,7 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
           onClick={() => action(() => api.checkDatabase(projectId, null))}>Check SQLite file</button>
       </li>}
     </ul>
+    {showPostgresSetup && <PostgresSetup onManageComponents={onManageComponents} />}
     <details>
       <summary>Create database and user</summary>
       {running.length === 0 && <p className="hint">Start a managed MySQL or PostgreSQL instance to create a database.</p>}

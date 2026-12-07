@@ -1577,7 +1577,15 @@ pub async fn save_diagnostics(
 
 #[tauri::command]
 pub async fn open_site(url: String) -> Result<(), String> {
-    let url = accept_site_url(&url)?;
+    open_in_browser(accept_site_url(&url)?)
+}
+
+#[tauri::command]
+pub async fn open_postgres_downloads() -> Result<(), String> {
+    open_in_browser("https://postgresapp.com/downloads.html".into())
+}
+
+fn open_in_browser(url: String) -> Result<(), String> {
     if cfg!(windows) {
         spawn_detached("explorer", &[url], None)
     } else if cfg!(target_os = "macos") {

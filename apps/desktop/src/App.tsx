@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, engineAvailable, type Project } from "./api";
-import { Shell, type Section } from "./Shell";
+import { isMac, Shell, type Section } from "./Shell";
 import { Projects } from "./panels/Projects";
 import { Components } from "./panels/Components";
 import { DatabasesScreen } from "./panels/Databases";
@@ -88,6 +88,13 @@ export function App() {
 
   const selected = known?.find((project) => project.id === selectedId) ?? null;
   const inventoryReady = packages.value !== undefined && catalog.value !== undefined && !packages.error && !catalog.error;
+  const showPostgresSetup = isMac && inventoryReady
+    && !catalog.value?.some((item) => item.kind === "server" && item.name === "postgres")
+    && !packages.value?.some((item) => item.kind === "server" && item.name === "postgres");
+
+  function openComponents() {
+    setSection("components");
+  }
 
   function openSettings(tab: SettingsTab) {
     setSettingsTab(tab);
@@ -145,7 +152,8 @@ export function App() {
           onDatabaseRefresh={databases.refresh}
           onManageDatabaseInstances={() => setSection("databases")}
           onCreateProject={() => setSection("create")}
-          onManageComponents={() => setSection("components")}
+          onManageComponents={openComponents}
+          showPostgresSetup={showPostgresSetup}
           onWebSettings={() => openSettings("Web")}
         />
       </div>
@@ -154,9 +162,9 @@ export function App() {
         {enabled && <ResourceNotice name="component catalog" resource={catalog} />}
         <CreateProject key={probe.value?.dataDir} dataDir={probe.value?.dataDir} enabled={enabled} packages={packages.value ?? []} catalog={catalog.value ?? []}
           inventoryReady={inventoryReady} activity={activity} onGenerated={updateProject} onPackagesChanged={packages.refresh}
-          onActivity={() => setSection("activity")}
-          onOpenProject={(id) => {
-            remember(`project-tab.${id}`, "Overview");
+          onActivity={() => setSection("activity")} showPostgresSetup={showPostgresSetup} onManageComponents={openComponents}
+          onOpenProject={(id, tab = "Overview") => {
+            remember(`project-tab.${id}`, tab);
             chooseProject(id);
             setWorkspaceRequest((current) => current + 1);
             setSection("projects");
@@ -180,7 +188,8 @@ export function App() {
         {enabled ? <ResourceNotice name="component catalog" resource={catalog} /> : null}
         <DatabasesScreen databases={databases.error ? null : databases.value ?? null} packages={packages.value ?? []} catalog={catalog.value ?? []}
           projects={known ?? []} desktop={enabled} inventoryReady={inventoryReady} onDatabases={(value) => databases.update(() => value)}
-          onInstall={activity.startInstall} onActivity={() => setSection("activity")} onRefresh={refreshPackagesAndDatabases} />
+          onInstall={activity.startInstall} onActivity={() => setSection("activity")} onRefresh={refreshPackagesAndDatabases}
+          showPostgresSetup={showPostgresSetup} onManageComponents={openComponents} />
       </div>
       {section === "activity" ? <Activity controller={activity} onComponents={() => setSection("components")} /> : null}
       <div hidden={section !== "settings"}>

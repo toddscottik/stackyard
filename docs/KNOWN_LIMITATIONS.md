@@ -6,7 +6,7 @@ Updated 4 November 2026. This is not a claim that the full Windows 10 and macOS 
 
 - No Stage 8 run has been done on Windows 10 x64 or on the M1 Pro running macOS 14.5. Sleep and wake, a live desktop window, and startup time with an editor and browser on those machines are not measured.
 - The user's own projects were not in this workspace, so they were not part of the run.
-- macOS Node 24.22.2, CPython 3.12.16, uv 0.13.6, and pnpm 12.16.1 are in the catalog after a payload check on macOS 14.5 arm64. Apache, MySQL, and PostgreSQL are still not installable on macOS.
+- macOS Node 24.22.2, CPython 3.12.16, uv 0.13.6, and pnpm 12.16.1 are in the catalog after a payload check on macOS 14.5 arm64. Catalog downloads for Apache, MySQL, and PostgreSQL are pending. To use PostgreSQL from an existing installation, follow the [macOS setup instructions](SETUP.md#postgresql-on-macos).
 - macOS Apache has no approved archive. macOS MySQL has no approved archive. The macOS PostgreSQL zip has no published digest.
 
 ## Packages

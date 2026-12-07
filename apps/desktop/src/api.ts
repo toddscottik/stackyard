@@ -405,6 +405,7 @@ export const api = {
   unpublish: (projectId: string) => invoke<Front>("unpublish_project", { projectId }),
   restartFront: () => invoke<Front>("restart_front"),
   openSite: (url: string) => invoke<void>("open_site", { url }),
+  openPostgresDownloads: () => invoke<void>("open_postgres_downloads"),
   discover: () => invoke<Array<{ role: string; path: string }>>("discover_runtimes"),
   databases: () => invoke<Databases>("databases_status"),
   planDatabase: (packageId: string, port: number) => invoke<DbCreatePlan>("database_plan_create", { packageId, port }),

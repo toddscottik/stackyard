@@ -44,3 +44,14 @@ cargo run -p stackyard-cli -- diagnostics
 The desktop bundles its fonts and can open with the internet disconnected. Projects with an installed runtime and dependencies can still start through the local engine. Installing a component from the catalog requires access to its download source. Dependency commands may contact the registries or other sources configured for the project when packages are missing from the package manager’s cache.
 
 Closing the desktop window hides it. Quit stops managed work unless Settings has background mode on.
+
+## PostgreSQL on macOS
+
+Stackyard can run a PostgreSQL instance using the server files from Postgres.app. Install Postgres.app separately while the macOS catalog download is pending.
+
+Open **Set up PostgreSQL on macOS** in **Create project**, in the main **Databases** screen, or in a project’s **Databases** tab. After generating a starter, **Set up a database** takes you straight to the project’s **Databases** tab.
+
+1. Download the **Universal** Postgres.app build for PostgreSQL 16, the major version used in Stackyard’s native restore check. Open the disk image and drag **Postgres.app** to **Applications**. [Official Postgres.app downloads](https://postgresapp.com/downloads.html) · [Native restore check](evidence/S14-BACKUP.md)
+2. In Stackyard, open **Components → Use an existing component** and choose **PostgreSQL**. Paste `/Applications/Postgres.app/Contents/Versions/16/bin/postgres` into **File path**. If you installed a different major version, use its version directory. Click **Validate**, then **Record existing**. The absolute path works with your current shell settings.
+3. Open the main **Databases** screen. Under **Create instance**, select the recorded PostgreSQL package and leave **Loopback port** blank for automatic allocation. Click **Review instance**, check the data directory and endpoint, then click **Create and start**. Stackyard initializes a separate data directory and runs the server itself. You can leave Postgres.app closed.
+4. Open a project’s **Databases** tab, choose **Create database and user**, and select the running instance. After creation, use **Check connection** to verify access.

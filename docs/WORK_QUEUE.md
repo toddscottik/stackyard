@@ -25,6 +25,8 @@ All workers may read existing documentation. Runtime caches and test data belong
 
 Stage 17.2 has partial macOS candidate results. The Next.js publish/HMR blocker is fixed and retested. Windows 10 x64 and the remaining native macOS desktop, managed artifact and OS/browser trust gates are open. [Candidate results](evidence/S17-2-CANDIDATE.md) and [development plan](DEVELOPMENT_PLAN.md).
 
+The macOS desktop now links to Postgres.app and explains how to register it. The native desktop passed registration, instance startup, and a project query using an existing installation. The managed PostgreSQL package still needs verification. [Setup guide](SETUP.md#postgresql-on-macos).
+
 | ID | Status / owner | Bounded scope | Dependency |
 | --- | --- | --- | --- |
 | S8A-PHP | Windows accepted / coordinator; Mac pending | Windows PHP patches/Composer, FastCGI, live PHP-only rollout, verified memcached extension and guarded native server completed | Full native gates and actual engine catalog download/set-get passed; Mac checks stay pending |

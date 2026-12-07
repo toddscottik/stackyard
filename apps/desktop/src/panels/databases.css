@@ -78,6 +78,27 @@
   margin-block: 12px 0;
 }
 
+.postgres-setup {
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+}
+
+.postgres-setup summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.postgres-setup ol {
+  display: grid;
+  gap: 8px;
+  padding-inline-start: 22px;
+}
+
+.postgres-setup li > code {
+  display: block;
+  user-select: all;
+}
+
 .project-databases .database-credentials {
   border-top: 0;
   padding-block: 8px 0;
