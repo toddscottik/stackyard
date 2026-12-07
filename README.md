@@ -46,6 +46,8 @@ In the project **Overview**, use **Action scope** to open a terminal, editor, or
 
 In **Settings → Data**, open or copy the engine’s data and log paths and review which managed packages can be removed. **Settings → About** shows build and catalog versions and saves the reviewed diagnostics report as a text file. [Stage 15.4 evidence](docs/evidence/S15-SETTINGS.md)
 
+`stackyard status` connects to the engine and starts it in the background when needed. Use `stackyard serve` to run a foreground engine for a state directory that has no running engine.
+
 Development commands, from the repository root:
 
 ```text

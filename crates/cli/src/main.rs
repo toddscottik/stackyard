@@ -8,9 +8,8 @@ use stackyard_core::{Command, Outcome};
 mod configure_cli;
 mod create_cli;
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    match run().await {
+fn main() -> ExitCode {
+    match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("error: {err}");
@@ -19,7 +18,7 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run() -> stackyard_core::Result<()> {
+fn run() -> stackyard_core::Result<()> {
     let mut args = env::args().skip(1);
     let mut data_dir: Option<PathBuf> = None;
     let mut command: Vec<String> = Vec::new();
@@ -39,7 +38,19 @@ async fn run() -> stackyard_core::Result<()> {
         }
     }
     let data_dir = data_dir.unwrap_or_else(default_data_dir);
-    match command.as_slice() {
+    if command.as_slice() == ["serve"] {
+        return stackyard_engine::serve(&data_dir);
+    }
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|source| stackyard_core::Error::io("create CLI runtime", source))?;
+    runtime.block_on(run_client(&command, data_dir))
+}
+
+async fn run_client(command: &[String], data_dir: PathBuf) -> stackyard_core::Result<()> {
+    match command {
         [] => {
             print_help();
             Ok(())
@@ -49,7 +60,6 @@ async fn run() -> stackyard_core::Result<()> {
             print_help();
             Ok(())
         }
-        [cmd] if cmd == "serve" => stackyard_engine::serve(&data_dir),
         [cmd, args @ ..] if cmd == "create" => create_cli::run(&data_dir, args).await,
         [cmd, args @ ..] if cmd == "configure" => configure_cli::run(&data_dir, args).await,
         [cmd] if cmd == "status" => {
