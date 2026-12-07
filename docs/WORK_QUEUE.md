@@ -142,3 +142,9 @@ owner waits and output drain. See [dependency feedback evidence](evidence/S13-DE
 Scope runtime and tool selection were added during Stage 13.1. The
 Dependencies tab now also exposes confirmed lockfile recovery as a shared
 Activity task. [Windows recovery checks](evidence/S13-DEPENDENCY-RECOVERY.md)
+
+## Windows CI project lifecycle and dependencies
+
+The Windows workflow launches the full workspace suite with a restricted
+token. The eight project tests passed locally. Check the next hosted run.
+[Windows CI verification](IMPLEMENTATION_STATUS.md#windows-ci-project-tests--7-december-2026)

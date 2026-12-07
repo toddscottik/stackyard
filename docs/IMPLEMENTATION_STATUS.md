@@ -341,3 +341,22 @@ The arm64 candidate built with its embedded desktop. Native CLI/engine runs exer
 ### PostgreSQL setup follow-up — 7 December 2026
 
 The desktop offers the Postgres.app guide during project creation, in the main Databases screen, and in each project's Databases tab when macOS has no recorded or catalog PostgreSQL package. On macOS 14.5 arm64, a disposable WKWebView run generated a project, registered Postgres.app 16.8, started a separate instance, and passed the project's connection and query check. A scoped browser launcher verified the official download URL. The workspace suite reported 180 passing tests. Managed PostgreSQL downloads remain an acceptance item. [Setup guide](SETUP.md#postgresql-on-macos)
+
+## Windows CI project tests — 7 December 2026
+
+GitHub-hosted Windows runners start with an administrator token. The
+workflow now runs the workspace suite with a restricted Windows token that
+passes the engine's elevation check. The launcher inherits the runner's
+Cargo environment and forwards test output and the exit code.
+
+On Windows 10 Pro build 19045 x64 with Rust 1.99.1, the restricted-token run
+passed all eight tests from the `projects` integration target. Node 24.13.0,
+npm 11.6.2, Python 3.12.3, and pip 24.2 were available, and the dependency
+test completed without fixture skip output. The two existing NTFS junction
+fixtures returned access denied locally with both the original and restricted
+launch methods. The remainder passed with the local filter
+`cargo test --workspace --no-fail-fast -- --skip junction`.
+Strict workspace Clippy, CI YAML parsing, PowerShell syntax, and whitespace
+checks passed. The Cargo target measured 19.73 GiB before and 18.64 GiB
+after verification. Stage artifact sizes stayed stable. Hosted verification
+is pending.
