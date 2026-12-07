@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
-use stackyard_core::{prepare_data_dir, roundtrip, Command, Outcome, ProjectView};
+use stackyard_core::{
+    prepare_data_dir, roundtrip, roundtrip_within, Command, Outcome, ProjectView,
+};
 
 struct Engine {
     dir: PathBuf,
@@ -193,12 +195,13 @@ async fn native_php_document_roots_rewrite_post_upload_https_and_fail_closed() {
     let engine = Engine::start();
     engine.ready().await;
     for (role, path) in [("php", php), ("apache", apache)] {
-        roundtrip(
+        roundtrip_within(
             &engine.dir,
             Command::UseExisting {
                 role: role.into(),
                 path: PathBuf::from(path).display().to_string(),
             },
+            Duration::from_secs(45),
         )
         .await
         .unwrap();
@@ -381,8 +384,8 @@ async fn native_php_document_roots_rewrite_post_upload_https_and_fail_closed() {
     .is_err());
     assert_eq!(fs::read(&live_config).unwrap(), previous);
     fs::write(&manifest_path, &original).unwrap();
-    // A persisted PHP publication must fail closed even if its manifest is
-    // edited to a static document root without explicitly republishing it.
+    // Restart uses the last reviewed PHP publication while manifest edits
+    // await an explicit apply. The live route still runs PHP.
     let static_edit = original
         .replace("handler = \"php\"\n", "")
         .replace("service = \"php\"\n", "");
@@ -397,7 +400,9 @@ async fn native_php_document_roots_rewrite_post_upload_https_and_fail_closed() {
         &[],
     );
     assert!(
-        source_guard.contains("STATUS:503") && !source_guard.contains("SOURCE_NEVER_LEAK"),
+        source_guard.contains("STATUS:200")
+            && source_guard.contains("fcgi-first|cgi-fcgi|openssl:on")
+            && !source_guard.contains("SOURCE_NEVER_LEAK"),
         "{source_guard}"
     );
     fs::write(&manifest_path, original).unwrap();

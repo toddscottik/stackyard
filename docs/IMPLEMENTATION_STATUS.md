@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 1 December 2026 after Stage 15.1 implementation and macOS verification.
+Updated 7 December 2026 after the Windows 10 Stage 17.2 candidate run.
 
 ## Completed preparation
 
@@ -35,7 +35,7 @@ Updated 1 December 2026 after Stage 15.1 implementation and macOS verification.
 | 14: Complete project database workflows | Implemented through 14.4. Native macOS PostgreSQL and SQLite checks include fresh-target restore and preservation of current data. | Stage 15.1 project Site workflow. Native MySQL and integrated desktop acceptance remain open. |
 | 15: Complete sites, HTTPS and desktop settings | Implemented through 15.4. Native macOS verified routing, scoped runtime environments, reviewed package cleanup and redacted report saves. | Native PHP, Windows and OS/browser trust remain open. |
 | 16: Desktop usability and failure recovery | Implemented through 16.4. Chrome exercised activity, creation and configuration recovery across navigation, reconnect and relaunch. Native macOS verified creation recovery across an engine restart. | Stage 17.1 integrated acceptance matrix. Native webview, dialog and assistive-technology checks remain open. |
-| 17: Accept the integrated app on Windows and macOS | 17.2 partial. macOS fresh-data and schema-11 upgrade cases ran. The patched Next.js 16.4.6 candidate passed Apache HTTPS and browser Fast Refresh. | Complete Windows 10 x64 and the remaining macOS desktop, managed artifact and OS/browser trust gates. See the [candidate results](evidence/S17-2-CANDIDATE.md). |
+| 17: Accept the integrated app on Windows and macOS | 17.2 partial. Both targets have fresh starter and schema-11 upgrade/reopen evidence. Windows native checks exercised PHP, Memcached, PostgreSQL, SQLite and Apache HTTPS. macOS passed the Next.js 16.4.6 Fast Refresh check through Apache. | Finish the native desktop, managed artifact, browser trust and second-account IPC gates. See the [Windows results](evidence/S17-2-WINDOWS.md) and [macOS results](evidence/S17-2-CANDIDATE.md). |
 | 18: public release | Deferred; depends on 17 | Signing/notarization, distribution, updater, clean-machine release checks and license decisions |
 
 ## Open evidence gaps
@@ -360,3 +360,7 @@ Strict workspace Clippy, CI YAML parsing, PowerShell syntax, and whitespace
 checks passed. The Cargo target measured 19.73 GiB before and 18.64 GiB
 after verification. Stage artifact sizes stayed stable. Hosted verification
 is pending.
+
+## Stage 17.2 Windows coordinator handoff — 7 December 2026
+
+The Windows 10 candidate passed embedded desktop creation and lifecycle checks for all four starters and reopened a migrated schema-11 profile. Native PostgreSQL archive restore and application mapping passed after the engine began waiting for the launched server to accept queries. The configured PHP, Memcached, SQLite and Apache HTTPS fixtures passed. Continue the Windows browser, picker, restore and second-account IPC cases and the remaining macOS gates. [Windows candidate results and test exclusions](evidence/S17-2-WINDOWS.md)

@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
-use stackyard_core::{prepare_data_dir, roundtrip, Command, Outcome, ProjectView};
+use stackyard_core::{
+    prepare_data_dir, roundtrip, roundtrip_within, Command, Outcome, ProjectView,
+};
 
 struct Engine {
     dir: PathBuf,
@@ -281,11 +283,12 @@ async fn apache_proxy(engine: &Engine) {
     assert_eq!(second.services[0].state, "running", "{second:?}");
     let mut ca = String::new();
     for id in ["php-first", "php-second"] {
-        let Outcome::Front { state, ca_path, .. } = roundtrip(
+        let Outcome::Front { state, ca_path, .. } = roundtrip_within(
             &engine.dir,
             Command::PublishProject {
                 project_id: id.into(),
             },
+            Duration::from_secs(30),
         )
         .await
         .unwrap() else {

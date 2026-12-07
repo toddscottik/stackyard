@@ -21,9 +21,9 @@ All workers may read existing documentation. Runtime caches and test data belong
 
 `scripts/verification/windows/runtimes.ps1`, `scripts/verification/windows/servers.ps1`, and `scripts/verification/macos/packages.sh` exist. Each provides help, explicit paths or ports, non-destructive defaults, and structured results. Do not treat missing software or a compiler as a passed check.
 
-## Remaining work — 1 December 2026
+## Remaining work — 7 December 2026
 
-Stage 17.2 has partial macOS candidate results. The Next.js publish/HMR blocker is fixed and retested. Windows 10 x64 and the remaining native macOS desktop, managed artifact and OS/browser trust gates are open. [Candidate results](evidence/S17-2-CANDIDATE.md) and [development plan](DEVELOPMENT_PLAN.md).
+Stage 17.2 has partial results on both targets. Windows 10 x64 passed the native starter and migrated-profile checks and exercised native PHP, Apache, PostgreSQL and SQLite. macOS passed the patched Next.js HTTPS/HMR check. The remaining native desktop, managed artifact and OS/browser trust gates are open. [Windows results](evidence/S17-2-WINDOWS.md), [macOS results](evidence/S17-2-CANDIDATE.md), and [development plan](DEVELOPMENT_PLAN.md).
 
 The macOS desktop now links to Postgres.app and explains how to register it. The native desktop passed registration, instance startup, and a project query using an existing installation. The managed PostgreSQL package still needs verification. [Setup guide](SETUP.md#postgresql-on-macos).
 
@@ -38,7 +38,7 @@ The macOS desktop now links to Postgres.app and explains how to register it. The
 | S14-DATABASES | Implemented / coordinator; target checks pending | Stage 14.4 restores managed database archives or SQLite copies into fresh targets. | [Instance workflows](evidence/S14-DATABASES.md), [credential mappings](evidence/S14-DATABASE-MAPPINGS.md), [reviewed `.env` export](evidence/S14-DOTENV.md) and [backup and restore](evidence/S14-BACKUP.md). Native MySQL and integrated desktop checks remain open. |
 | S15-WEB | Implemented / coordinator, target checks pending | Site configuration, Web settings, scoped project actions, data maintenance and About implemented through Stage 15.4. | [Site](evidence/S15-SITE.md), [Web](evidence/S15-WEB.md), [project actions](evidence/S15-ACTIONS.md) and [settings](evidence/S15-SETTINGS.md). Native PHP, Windows and OS/browser trust remain open. |
 | S16-USABILITY | Implemented / coordinator, target checks pending | Tasks 16.1–16.4. Desktop recovery states, keyboard traversal, offline rendering and operation recovery. | [Recovery states](evidence/S16-STATES.md), [keyboard and native controls](evidence/S16-KEYBOARD.md), [offline startup and rendering](evidence/S16-OFFLINE.md), and [operation recovery](evidence/S16-RECOVERY.md). |
-| S17-ACCEPTANCE | In progress / coordinator | Stage 17.2 partial. macOS CLI/engine fresh-data and upgrade, native desktop starter and reopen checks, and patched HTTPS/HMR have evidence. Run the pending Windows 10 x64 and macOS acceptance gates. | [Acceptance procedures](evidence/S17-ACCEPTANCE.md) and [candidate results and blockers](evidence/S17-2-CANDIDATE.md). |
+| S17-ACCEPTANCE | In progress / coordinator | Stage 17.2 partial. Fresh starter workflows and schema-11 upgrade/reopen have native evidence on both targets. Continue the Windows browser, picker, restore, and second-account IPC cases and the remaining macOS gates. | [Acceptance procedures](evidence/S17-ACCEPTANCE.md), [Windows evidence](evidence/S17-2-WINDOWS.md), and [macOS evidence](evidence/S17-2-CANDIDATE.md). |
 | S18-PUBLIC | Deferred / unassigned | Signing, notarization, verified distribution/updater and clean-machine release tests | Stage 17 and distribution/license decisions |
 
 A stage is a sequence of small assignments, not one instruction to implement everything concurrently. Before dispatch, choose one numbered task and assign exact writable paths, inputs, output examples, checks, evidence and a handoff under AGENT_WORKFLOW.md. Coordinator owns schema/protocol/lockfiles/status; no workers are assigned here.

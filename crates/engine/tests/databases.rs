@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
-use stackyard_core::{prepare_data_dir, roundtrip, Command as EngineCommand, Outcome};
+use stackyard_core::{
+    prepare_data_dir, roundtrip, roundtrip_within, Command as EngineCommand, Outcome,
+};
 
 fn temp_dir(label: &str) -> PathBuf {
     prepare_data_dir(&stackyard_core::disposable_dir(label)).expect("temp dir")
@@ -68,7 +70,20 @@ fn view(outcome: Outcome) -> stackyard_core::DbView {
 }
 
 async fn call(dir: &Path, command: EngineCommand) -> stackyard_core::DbView {
-    view(roundtrip(dir, command).await.expect("database command"))
+    let timeout = if matches!(
+        command,
+        EngineCommand::DbCreate { .. } | EngineCommand::DbCreatePlanned { .. }
+    ) {
+        // Match the desktop's budget for initializing and starting an instance.
+        Duration::from_secs(180)
+    } else {
+        Duration::from_secs(5)
+    };
+    view(
+        roundtrip_within(dir, command, timeout)
+            .await
+            .expect("database command"),
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -753,7 +768,7 @@ readiness = {kind = "process", grace_ms = 600}
     )
     .unwrap();
     // The app reads only its injected environment, then runs libpq through the verified local client.
-    fs::write(working_directory.join("fixture.mjs"), r#"import { readFileSync, writeFileSync } from "node:fs";
+    fs::write(working_directory.join("fixture.mjs"), r#"import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 if (process.env.STACKYARD_SERVICE === "other") {
     if (process.env.APP_DATABASE_URL || process.env.APP_DB_HOST || process.env.APP_SQLITE_PATH) process.exit(21);
@@ -765,11 +780,26 @@ if (process.env.STACKYARD_SERVICE === "other") {
         + "INSERT INTO mapped_fixture VALUES (1, 'created'), (2, 'temporary') ON CONFLICT DO NOTHING; "
         + "UPDATE mapped_fixture SET note='mapped data' WHERE id=1; DELETE FROM mapped_fixture WHERE id=2; "
         + "SELECT note FROM mapped_fixture WHERE id=1;";
-    const run = spawnSync(readFileSync("fixture-psql", "utf8"), ["-X", "-w", "-A", "-t", "-v", "ON_ERROR_STOP=1"], {
-        input: query, encoding: "utf8", env: { ...process.env, PGHOST: uri.hostname, PGPORT: uri.port,
-            PGUSER: decodeURIComponent(uri.username), PGPASSWORD: decodeURIComponent(uri.password),
-            PGDATABASE: decodeURIComponent(uri.pathname.slice(1)), PGCONNECT_TIMEOUT: "3" },
-    });
+    const user = decodeURIComponent(uri.username);
+    const database = decodeURIComponent(uri.pathname.slice(1));
+    const password = decodeURIComponent(uri.password);
+    const passfile = "fixture.pgpass";
+    const escape = value => value.replace(/[\\:]/g, "\\$&");
+    // A passfile passes UTF-8 bytes to libpq on Windows, where the client's
+    // narrow environment can encode PGPASSWORD using a different code page.
+    writeFileSync(passfile, [uri.hostname, uri.port, database, user, password].map(escape).join(":") + "\n",
+        { mode: 0o600, flag: "wx" });
+    let run;
+    try {
+        const env = { ...process.env, PGHOST: uri.hostname, PGPORT: uri.port, PGUSER: user,
+            PGDATABASE: database, PGPASSFILE: passfile, PGCONNECT_TIMEOUT: "3" };
+        delete env.PGPASSWORD;
+        run = spawnSync(readFileSync("fixture-psql", "utf8"), ["-X", "-w", "-A", "-t", "-v", "ON_ERROR_STOP=1"], {
+            input: query, encoding: "utf8", env,
+        });
+    } finally {
+        unlinkSync(passfile);
+    }
     if (run.status !== 0 || !run.stdout.includes("mapped data")) process.exit(24);
 }
 writeFileSync(process.env.STACKYARD_SERVICE + ".verified", "passed");
@@ -819,6 +849,7 @@ setInterval(() => {}, 1000);
     let password = " a:/?#@%+'пароль ";
     let mut change = Command::new(&psql)
         .env("PGPASSWORD", generated)
+        .env("PGCLIENTENCODING", "UTF8")
         .args([
             "-X",
             "-w",

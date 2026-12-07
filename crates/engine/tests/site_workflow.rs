@@ -188,7 +188,8 @@ fn request(host: &str, port: u16, path: &str, ca: Option<&Path>, extra: &[&str])
 
 fn request_bytes(host: &str, port: u16, path: &str, ca: Option<&Path>, extra: &[&str]) -> Vec<u8> {
     let scheme = if ca.is_some() { "https" } else { "http" };
-    let mut curl = Command::new("curl");
+    let mut curl =
+        Command::new(std::env::var_os("STACKYARD_TEST_CURL").unwrap_or_else(|| "curl".into()));
     curl.args([
         "--noproxy",
         "*",
@@ -200,6 +201,10 @@ fn request_bytes(host: &str, port: u16, path: &str, ca: Option<&Path>, extra: &[
     ])
     .arg(format!("{host}:{port}:127.0.0.1"));
     if let Some(ca) = ca {
+        // The disposable CA has no revocation endpoint. Keep chain and hostname checks enabled.
+        if cfg!(windows) {
+            curl.arg("--ssl-revoke-best-effort");
+        }
         curl.arg("--cacert").arg(ca);
     }
     let output = curl

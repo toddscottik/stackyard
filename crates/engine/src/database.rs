@@ -571,7 +571,8 @@ impl Databases {
         stackyard_core::require_free(port)?;
         let mut process = group::spawn_grouped(&program, &args, &cwd, &[], &log)?;
         let started = Instant::now();
-        let mut open = false;
+        let postgres_pid_file = (record.engine == "postgres").then(|| data.join("postmaster.pid"));
+        let mut ready = false;
         while started.elapsed() < Duration::from_secs(30) {
             if process
                 .child
@@ -581,18 +582,21 @@ impl Databases {
             {
                 break;
             }
-            if TcpStream::connect(("127.0.0.1", port)).is_ok() {
-                open = true;
+            let accepting = postgres_pid_file
+                .as_deref()
+                .is_none_or(|file| postgres_is_ready(file, process.pid, port));
+            if accepting && TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                ready = true;
                 break;
             }
             thread::sleep(Duration::from_millis(50));
         }
-        if !open {
+        if !ready {
             process.request_stop();
             let _ = process.wait_timeout(Duration::from_secs(3));
             let tail = fs::read_to_string(&log).unwrap_or_default();
             return Err(Error::InvalidMessage(format!(
-                "database {} did not listen on 127.0.0.1:{port}. {}",
+                "database {} did not become ready on 127.0.0.1:{port}. {}",
                 record.id,
                 tail.chars()
                     .rev()
@@ -804,6 +808,18 @@ fn bootstrap_mysql(
     let output = command_with_stdin(command, &sql)?;
     command_ok("mysql bootstrap", &output, password)?;
     Ok(())
+}
+
+fn postgres_is_ready(pid_file: &Path, pid: u32, port: u16) -> bool {
+    let Ok(bytes) = fs::read(pid_file) else {
+        return false;
+    };
+    // PostgreSQL's pg_ctl also waits for the status on line 8. The first
+    // and fourth lines identify the server we launched and its port.
+    let mut lines = bytes.split(|byte| *byte == b'\n').map(<[u8]>::trim_ascii);
+    lines.next() == Some(pid.to_string().as_bytes())
+        && lines.nth(2) == Some(port.to_string().as_bytes())
+        && matches!(lines.nth(3), Some(b"ready" | b"standby"))
 }
 
 fn init_postgres(server: &Path, data: &Path, secret: &Path, port: u16) -> Result<()> {

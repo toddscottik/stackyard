@@ -412,9 +412,11 @@ mod tests {
                     const waiting = setInterval(() => {
                         if (!fs.existsSync('job-ready')) return;
                         clearInterval(waiting);
+                        // Keep the child in Stackyard's job after the Node parent exits.
+                        // A non-detached child also belongs to libuv's kill-on-close job.
                         const child = spawn(process.execPath, ['-e',
                             'process.stdout.write("ready"); setTimeout(() => {}, 60000)'],
-                            { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+                            { detached: true, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
                         child.stdout.once('data', () => {
                             process.stdout.write(`${child.pid}\n`, () => process.exit(0));
                         });
