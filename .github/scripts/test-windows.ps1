@@ -24,6 +24,10 @@ try {
     # Install only the per-job identity. Task Scheduler creates its own Windows logon session.
     $password = 'aA1!' + [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
     $testUser = New-LocalUser -Name $username -Password (ConvertTo-SecureString $password -AsPlainText -Force)
+    $usersSid = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+    if (-not (Get-LocalGroupMember -SID $usersSid | Where-Object SID -eq $testUser.SID)) {
+        Add-LocalGroupMember -SID $usersSid -Member $testUser
+    }
     $sid = '*' + $testUser.SID.Value
     foreach ($directory in $workspace, $toolchain) {
         & icacls.exe $directory /grant ($sid + ':(OI)(CI)(RX)') | Out-Null
@@ -50,7 +54,8 @@ try {
     $registration = @{
         TaskName = $taskName
         Action = $action
-        Settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 25)
+        Settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 25) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+        Trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds(15)
         RunLevel = 'Limited'
         User = "$env:COMPUTERNAME\$username"
         Password = $password
@@ -61,8 +66,9 @@ try {
     $password = $null
 
     $previous = Get-ScheduledTaskInfo -TaskName $taskName
-    Write-Host 'Starting Windows workspace tests in a standard-user session.'
-    Start-ScheduledTask -TaskName $taskName
+    $task = Get-ScheduledTask -TaskName $taskName
+    Write-Host "Scheduled Windows workspace tests. Logon type: $($task.Principal.LogonType)."
+    if ($task.Principal.LogonType -ne 'Password') { throw 'The Windows test task requires a password logon.' }
     $started = [Diagnostics.Stopwatch]::StartNew()
     do {
         $lines = @(Get-Content -LiteralPath $log | Select-Object -Skip $linesPrinted)
@@ -75,7 +81,13 @@ try {
             $info.LastTaskResult -ne $previous.LastTaskResult
         )
         if ($finished) { break }
-        if ($linesPrinted -eq 0 -and $started.Elapsed.TotalSeconds -ge 60) {
+        if ($linesPrinted -eq 0 -and $started.Elapsed.TotalSeconds -ge 75) {
+            schtasks.exe /Query /TN $taskName /V /FO LIST
+            Get-WinEvent -FilterHashtable @{
+                LogName = 'Microsoft-Windows-TaskScheduler/Operational'
+                StartTime = (Get-Date).AddMinutes(-2)
+            } -ErrorAction SilentlyContinue | Where-Object Message -Like "*$taskName*" |
+                Select-Object -First 10 Id, Message | Format-List
             throw ('Windows test session did not start writing its log. Task result 0x{0:X8}.' -f $info.LastTaskResult)
         }
         if ($started.Elapsed.TotalMinutes -ge 26) { throw 'Windows workspace tests timed out.' }
