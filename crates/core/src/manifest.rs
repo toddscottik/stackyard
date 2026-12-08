@@ -184,6 +184,8 @@ pub struct SiteSpec {
 pub struct Manifest {
     pub schema: u32,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub manager: Option<ManagerKind>,
     pub scopes: Vec<ScopeSpec>,
     pub services: Vec<ServiceSpec>,
@@ -191,6 +193,10 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    pub fn display_name(&self) -> &str {
+        self.display_name.as_deref().unwrap_or(&self.name)
+    }
+
     pub fn scope(&self, id: &str) -> Option<&ScopeSpec> {
         self.scopes.iter().find(|scope| scope.id == id)
     }
@@ -281,6 +287,7 @@ fn validate(raw: RawManifest) -> Result<Manifest> {
         return invalid("schema 1 cannot contain scope, endpoint, or readiness declarations");
     }
     validate_name(&raw.name)?;
+    validate_display_name(raw.display_name.as_deref())?;
     if raw.service.is_empty()
         && raw
             .site
@@ -346,6 +353,7 @@ fn validate(raw: RawManifest) -> Result<Manifest> {
     let manifest = Manifest {
         schema: raw.schema,
         name: raw.name,
+        display_name: raw.display_name,
         manager,
         scopes,
         services,
@@ -378,6 +386,7 @@ fn validate_v2(raw: RawManifest) -> Result<Manifest> {
         return invalid("schema 2 uses managers on [[scope]], not at the top level");
     }
     validate_name(&raw.name)?;
+    validate_display_name(raw.display_name.as_deref())?;
     if raw.scope.is_empty() {
         return invalid("schema 2 requires at least one [[scope]]");
     }
@@ -550,6 +559,7 @@ fn validate_v2(raw: RawManifest) -> Result<Manifest> {
     let manifest = Manifest {
         schema: 2,
         name: raw.name,
+        display_name: raw.display_name,
         manager: None,
         scopes,
         services,
@@ -876,6 +886,18 @@ fn validate_name(name: &str) -> Result<()> {
     }
 }
 
+fn validate_display_name(name: Option<&str>) -> Result<()> {
+    if name.is_some_and(|name| {
+        name.is_empty()
+            || name.chars().count() > 255
+            || name.trim() != name
+            || name.chars().any(char::is_control)
+    }) {
+        return invalid("display_name must be 1–255 characters without control characters or surrounding whitespace");
+    }
+    Ok(())
+}
+
 fn validate_ident(value: &str, label: &str) -> Result<()> {
     let ok = (1..=32).contains(&value.len())
         && value.starts_with(|c: char| c.is_ascii_lowercase())
@@ -960,6 +982,8 @@ fn default_restart() -> String {
 struct RawManifest {
     schema: u32,
     name: String,
+    #[serde(default)]
+    display_name: Option<String>,
     #[serde(default)]
     manager: Option<String>,
     #[serde(default)]

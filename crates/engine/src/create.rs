@@ -15,12 +15,12 @@ pub fn start(
     tasks: &Arc<TaskBoard>,
     plan: &CreatePlan,
 ) -> Result<Outcome> {
-    let claim = Claim::acquire(data_dir, &plan.request.name)?;
     let plan = verify_create_plan(data_dir, plan)?;
-    Store::open(data_dir)?.validate_project_root_id(&plan.request.name, &plan.target)?;
+    let claim = Claim::acquire(data_dir, plan.project_id())?;
+    Store::open(data_dir)?.validate_project_root_id(plan.project_id(), &plan.target)?;
     let (id, cancel) = tasks.start(
         format!("create project {}", plan.request.name),
-        &plan.request.name,
+        plan.project_id(),
     );
     let worker_id = id.clone();
     let data_dir = data_dir.to_path_buf();
@@ -136,7 +136,7 @@ fn register(data_dir: &Path, plan: &CreatePlan, root: &Path) -> Result<()> {
         packages.push(package);
     }
     let project = ProjectRecord {
-        id: request.name.clone(),
+        id: plan.project_id().into(),
         name: request.name.clone(),
         root: stackyard_core::plain_path(root.to_path_buf())
             .display()

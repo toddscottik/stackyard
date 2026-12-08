@@ -66,7 +66,7 @@ async fn reviewed_source_and_scope_register_once_over_ipc() {
     wait_for_engine(&engine.data).await;
     let request = CreateRequest {
         parent: parent.display().to_string(),
-        name: "starter".into(),
+        name: "Café Starter".into(),
         recipe: "flask-app".into(),
         manager: "pip".into(),
         runtime: ComponentChoice {
@@ -82,14 +82,16 @@ async fn reviewed_source_and_scope_register_once_over_ipc() {
         panic!("expected a creation plan");
     };
     let target = PathBuf::from(&plan.target);
+    let project_id = plan.project_id().to_owned();
     assert!(!target.exists());
-    assert!(store.get_project("starter").unwrap().is_none());
+    assert_eq!(target.file_name().unwrap(), "Café Starter");
+    assert!(store.get_project(&project_id).unwrap().is_none());
 
     let finished_id = apply(&engine.data, (*plan).clone()).await;
     assert!(target.join("app.py").is_file());
     assert_eq!(
         store
-            .get_scope_selection("starter", "app", "python")
+            .get_scope_selection(&project_id, "app", "python")
             .unwrap()
             .as_deref(),
         Some("recorded-python")
@@ -116,13 +118,15 @@ async fn reviewed_source_and_scope_register_once_over_ipc() {
     let Outcome::Project { project } = roundtrip(
         &engine.data,
         Command::ProjectStatus {
-            project_id: "starter".into(),
+            project_id: project_id.clone(),
         },
     )
     .await
     .unwrap() else {
         panic!("expected the registered project after the engine restart");
     };
+    assert_eq!(project.id, project_id);
+    assert_eq!(project.name, "Café Starter");
     assert_eq!(Path::new(&project.root), target);
     assert_eq!(fs::read(target.join("app.py")).unwrap(), original);
 

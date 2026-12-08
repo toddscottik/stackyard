@@ -32,6 +32,7 @@ export type CreateRequest = {
 };
 export type CreatePlan = {
   request: CreateRequest;
+  project_id?: string;
   target: string;
   fingerprint: string;
   files: string[];

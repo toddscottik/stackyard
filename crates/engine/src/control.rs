@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::io::Read;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -6,9 +7,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use stackyard_core::scopes::ResolvedScope;
 use stackyard_core::{
     manifest_fingerprint, project_view, read_log, service_launch, service_log_path, DepAction,
-    DepRequest, Error, Outcome, Result, Toolchain,
+    DepRequest, EnvironmentOwnership, Error, ManagerKind, Outcome, Result, Toolchain,
 };
 
 use crate::group;
@@ -424,6 +426,13 @@ fn run_dependency(
         None => format!("runtime: {} {}", runtime.name, runtime.version),
     };
     let mut output_start = log_start;
+    let starter_pip = use_starter_pip_index_policy(root, &plan.scope_dir, &resolved, action);
+    if starter_pip {
+        let _ = stackyard_core::append_log(
+            &log_path,
+            b"stackyard: inherited pip extra indexes disabled for this starter install\n",
+        );
+    }
     for command in &plan.commands {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return Err(Error::Cancelled {
@@ -435,6 +444,11 @@ fn run_dependency(
             plan.manager.as_str()
         ));
         let mut env = command.env.clone();
+        if starter_pip {
+            // pip ignores an empty setting. Whitespace overrides the inherited
+            // value and pip splits it into an empty list of extra indexes.
+            env.push(("PIP_EXTRA_INDEX_URL".into(), " ".into()));
+        }
         let mut path_front = vec![
             command
                 .program
@@ -513,6 +527,43 @@ fn run_dependency(
         dependency_file_result(&before, &after),
         plan.note
     ))
+}
+
+fn use_starter_pip_index_policy(
+    root: &Path,
+    install_dir: &Path,
+    resolved: &ResolvedScope,
+    action: DepAction,
+) -> bool {
+    action == DepAction::Install
+        && resolved.manager == ManagerKind::Pip
+        && resolved.spec.environment == EnvironmentOwnership::Managed
+        && stackyard_core::contained_dir(root, Path::new(".")).is_ok_and(|dir| dir == install_dir)
+        && has_unmodified_starter_requirements(install_dir)
+        && stackyard_core::create::has_create_receipt(root)
+}
+
+fn has_unmodified_starter_requirements(root: &Path) -> bool {
+    const STARTERS: [&[u8]; 2] = [
+        include_bytes!("../../../fixtures/starters/flask-app/requirements.txt"),
+        include_bytes!("../../../fixtures/starters/fastapi-app/requirements.txt"),
+    ];
+    let limit = STARTERS.iter().map(|bytes| bytes.len()).max().unwrap_or(0);
+    let path = root.join("requirements.txt");
+    let Ok(meta) = path.symlink_metadata() else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > limit as u64 {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut content = Vec::new();
+    file.take(limit as u64 + 1)
+        .read_to_end(&mut content)
+        .is_ok()
+        && STARTERS.contains(&content.as_slice())
 }
 
 fn dependency_file_result(before: &str, after: &str) -> &'static str {
@@ -758,6 +809,79 @@ fn valid_id(value: &str) -> bool {
 mod scope_writer_tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn generated_pip_install_policy_respects_project_requirements_and_provenance() {
+        use stackyard_core::create::{
+            generate_create, plan_create, ComponentChoice, CreateRequest,
+        };
+        use stackyard_core::{PackageRecord, Store};
+
+        let parent = stackyard_core::disposable_dir("starter-pip-policy");
+        let data = parent.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let python = parent.join("fixture-python.exe");
+        std::fs::write(&python, b"test fixture").unwrap();
+        let store = Store::open(&data).unwrap();
+        store
+            .insert_package(&PackageRecord {
+                id: "test-python".into(),
+                kind: "runtime".into(),
+                name: "python".into(),
+                version: "3.12.3".into(),
+                target: stackyard_core::current_target().into(),
+                source: "existing".into(),
+                path: python.display().to_string(),
+                launch: python.display().to_string(),
+                digest: None,
+                removable: false,
+            })
+            .unwrap();
+        let request = CreateRequest {
+            parent: parent.display().to_string(),
+            name: "starter".into(),
+            recipe: "flask-app".into(),
+            manager: "pip".into(),
+            runtime: ComponentChoice {
+                kind: "installed".into(),
+                id: "test-python".into(),
+            },
+            tool: None,
+        };
+        let plan = plan_create(&data, &request).unwrap();
+        let root = generate_create(&data, &plan, &AtomicBool::new(false)).unwrap();
+        let manifest = stackyard_core::load_manifest(&root).unwrap();
+        let resolved =
+            stackyard_core::scopes::resolve_dependency_scope(&root, &manifest, Some("app"), ".")
+                .unwrap();
+        let applies =
+            |root: &Path, action| use_starter_pip_index_policy(root, root, &resolved, action);
+        assert!(applies(&root, DepAction::Install));
+        assert!(!applies(&root, DepAction::Add));
+
+        let imported = parent.join("imported");
+        std::fs::create_dir(&imported).unwrap();
+        std::fs::copy(
+            root.join("requirements.txt"),
+            imported.join("requirements.txt"),
+        )
+        .unwrap();
+        std::fs::copy(
+            root.join(".stackyard-create"),
+            imported.join(".stackyard-create"),
+        )
+        .unwrap();
+        assert!(!applies(&imported, DepAction::Install));
+
+        std::fs::write(
+            root.join("requirements.txt"),
+            "--extra-index-url https://example.invalid\nflask==3.1.3\n",
+        )
+        .unwrap();
+        assert!(!applies(&root, DepAction::Install));
+        drop(store);
+        std::fs::remove_dir_all(parent).unwrap();
+    }
 
     #[test]
     fn invocation_output_starts_at_captured_log_offset() {

@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use crate::catalog::{current_target, find_package, require_host, CatalogPackage};
 use crate::error::{Error, Result};
 use crate::paths::plain_path;
-use crate::recipes::{recipes, render_recipe};
+use crate::recipes::{recipes, render_named_recipe};
 use crate::store::Store;
 
 const RECEIPT: &str = ".stackyard-create";
@@ -41,6 +41,15 @@ pub struct CreatePlan {
     pub install_command: Vec<String>,
     pub launch_command: Vec<String>,
     pub notes: Vec<String>,
+    // Omit this for original slug-based requests so old plans retain their fingerprint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+}
+
+impl CreatePlan {
+    pub fn project_id(&self) -> &str {
+        self.project_id.as_deref().unwrap_or(&self.request.name)
+    }
 }
 
 struct Snapshot {
@@ -146,7 +155,8 @@ fn verify_snapshot(data: &Path, reviewed: &CreatePlan) -> Result<Snapshot> {
 }
 
 fn snapshot(data: &Path, request: &CreateRequest) -> Result<Snapshot> {
-    validate_name(&request.name)?;
+    let derived_id = derived_project_id(&request.name)?;
+    let project_id = derived_id.as_deref().unwrap_or(&request.name);
     let recipe = recipes()
         .into_iter()
         .find(|recipe| recipe.id == request.recipe && recipe.managers.contains(&request.manager))
@@ -156,7 +166,8 @@ fn snapshot(data: &Path, request: &CreateRequest) -> Result<Snapshot> {
                 request.recipe, request.manager
             ))
         })?;
-    let rendered = render_recipe(&request.recipe, &request.manager, &request.name)?;
+    let rendered =
+        render_named_recipe(&request.recipe, &request.manager, project_id, &request.name)?;
 
     let parent = canonical_parent(Path::new(&request.parent))?;
     let anchor = open_directory(&parent)?;
@@ -165,9 +176,9 @@ fn snapshot(data: &Path, request: &CreateRequest) -> Result<Snapshot> {
     let target_text = path_text(plain_path(target.clone()))?;
     let store = Store::open_read_only(data)?;
     if let Some(store) = &store {
-        store.validate_project_root_id(&request.name, &target_text)?;
+        store.validate_project_root_id(project_id, &target_text)?;
     }
-    let registered = check_destination(data, store.as_ref(), &parent, &target, &request.name)?;
+    let registered = check_destination(data, store.as_ref(), &parent, &target, project_id)?;
 
     let mut inputs = Sha256::new();
     digest_part(&mut inputs, b"stackyard-create-v1");
@@ -235,6 +246,7 @@ fn snapshot(data: &Path, request: &CreateRequest) -> Result<Snapshot> {
         install_command: rendered.install_command,
         launch_command: rendered.launch_command,
         notes,
+        project_id: derived_id,
     };
     digest_value(&mut inputs, &plan)?;
     plan.fingerprint = hex::encode(inputs.finalize());
@@ -263,24 +275,53 @@ fn snapshot(data: &Path, request: &CreateRequest) -> Result<Snapshot> {
     })
 }
 
-fn validate_name(name: &str) -> Result<()> {
-    let slug = (1..=48).contains(&name.len())
+pub(crate) fn derived_project_id(name: &str) -> Result<Option<String>> {
+    if name.is_empty()
+        || name.len() > 255
+        || name.trim() != name
+        || name.ends_with('.')
+        || name.chars().any(|c| {
+            c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        })
+    {
+        return Err(failed(
+            "Use a folder name up to 255 UTF-8 bytes with no leading or trailing whitespace, trailing period, control characters, or any of \\ / : * ? \" < > |.",
+        ));
+    }
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end()
+        .to_ascii_lowercase();
+    let numbered_device = stem
+        .strip_prefix("com")
+        .or_else(|| stem.strip_prefix("lpt"))
+        .is_some_and(|number| {
+            matches!(
+                number,
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        });
+    if matches!(
+        stem.as_str(),
+        "con" | "prn" | "aux" | "nul" | "clock$" | "conin$" | "conout$"
+    ) || numbered_device
+        || name.eq_ignore_ascii_case(crate::DEFAULT_PROJECT)
+    {
+        return Err(failed("Windows device names and default are reserved."));
+    }
+    if name.len() <= 48
         && name.starts_with(|c: char| c.is_ascii_lowercase())
         && name
             .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    let numbered_device = name.len() == 4
-        && (name.starts_with("com") || name.starts_with("lpt"))
-        && name.as_bytes()[3].is_ascii_digit();
-    if !slug
-        || matches!(name, "con" | "prn" | "aux" | "nul" | crate::DEFAULT_PROJECT)
-        || numbered_device
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     {
-        return Err(failed(
-            "Use 1–48 lowercase letters, digits or hyphens and start with a letter. Windows device names and default are reserved.",
-        ));
+        return Ok(None);
     }
-    Ok(())
+    // Keep generated IDs within the manifest limit and outside the original 48-byte slug range.
+    let digest = Sha256::digest(name.as_bytes());
+    Ok(Some(format!("project-{}", hex::encode(&digest[..24]))))
 }
 
 fn validate_recipe_path(relative: &str) -> Result<()> {
@@ -536,6 +577,27 @@ fn receipt(fingerprint: &str, identity: &str) -> Vec<u8> {
     format!("stackyard-create-v1\n{fingerprint}\n{identity}\n").into_bytes()
 }
 
+/// Indicates that this directory has a creation receipt tied to its filesystem identity.
+pub fn has_create_receipt(target: &Path) -> bool {
+    let Ok(identity) = directory_identity(target) else {
+        return false;
+    };
+    let size = receipt(&"0".repeat(64), &identity).len();
+    let Ok(Some(bytes)) = read_expected_file(&target.join(RECEIPT), size) else {
+        return false;
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return false;
+    };
+    let Some(fingerprint) = text.lines().nth(1) else {
+        return false;
+    };
+    fingerprint.len() == 64
+        && fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && bytes == receipt(fingerprint, &identity)
+        && directory_identity(target).is_ok_and(|current| current == identity)
+}
+
 fn matches_receipt(
     target: &Path,
     plan: &CreatePlan,
@@ -590,17 +652,21 @@ fn matches_receipt(
 }
 
 fn matches_file(path: &Path, expected: &[u8]) -> Result<bool> {
+    Ok(read_expected_file(path, expected.len())?.is_some_and(|bytes| bytes == expected))
+}
+
+fn read_expected_file(path: &Path, size: usize) -> Result<Option<Vec<u8>>> {
     let Some(meta) = optional_metadata(path)? else {
-        return Ok(false);
+        return Ok(None);
     };
-    if !meta.is_file() || is_redirect(&meta) || meta.len() != expected.len() as u64 {
-        return Ok(false);
+    if !meta.is_file() || is_redirect(&meta) || meta.len() != size as u64 {
+        return Ok(None);
     }
-    let mut bytes = Vec::with_capacity(expected.len());
+    let mut bytes = Vec::with_capacity(size);
     File::open(path)
-        .and_then(|file| file.take(expected.len() as u64 + 1).read_to_end(&mut bytes))
+        .and_then(|file| file.take(size as u64 + 1).read_to_end(&mut bytes))
         .map_err(|source| path_error("read generated source", path, source))?;
-    Ok(bytes == expected)
+    Ok(Some(bytes))
 }
 
 fn write_source(
@@ -1040,6 +1106,13 @@ mod tests {
         let fixture = Fixture::new();
         let request = fixture.request();
         let plan = plan_create(&fixture.data, &request).expect("preview");
+        assert_eq!(plan.project_id(), request.name);
+        let legacy_json = serde_json::to_value(&plan).unwrap();
+        assert!(legacy_json.get("project_id").is_none());
+        assert_eq!(
+            serde_json::from_value::<CreatePlan>(legacy_json).unwrap(),
+            plan
+        );
         assert!(!Path::new(&plan.target).exists());
         assert_eq!(fs::read_dir(&fixture.parent).unwrap().count(), 0);
         assert!(plan.files.iter().any(|file| file == "app.py"));
@@ -1081,17 +1154,57 @@ mod tests {
     }
 
     #[test]
+    fn display_name_creates_a_folder_and_keeps_a_distinct_id_on_retry() {
+        let fixture = Fixture::new();
+        let mut request = fixture.request();
+        request.name = "My Café & Design".into();
+        let plan = plan_create(&fixture.data, &request).expect("preview");
+        assert_eq!(
+            Path::new(&plan.target).file_name().unwrap(),
+            request.name.as_str()
+        );
+        assert!(plan.project_id().starts_with("project-"));
+        assert_eq!(
+            plan.project_id(),
+            plan_create(&fixture.data, &request).unwrap().project_id()
+        );
+        let mut tampered = plan.clone();
+        tampered.project_id = Some("different".into());
+        assert!(verify_create_plan(&fixture.data, &tampered).is_err());
+        let root = generate_create(&fixture.data, &plan, &AtomicBool::new(false)).unwrap();
+        assert!(has_create_receipt(&root));
+        let other = fixture.parent.join("separate");
+        fs::create_dir(&other).unwrap();
+        fs::copy(root.join(RECEIPT), other.join(RECEIPT)).unwrap();
+        assert!(!has_create_receipt(&other));
+
+        assert_eq!(
+            generate_create(&fixture.data, &plan, &AtomicBool::new(false)).unwrap(),
+            root
+        );
+        let manifest = crate::load_manifest(&root).unwrap();
+        assert_eq!(manifest.name, plan.project_id());
+        assert_eq!(manifest.display_name(), &request.name);
+    }
+
+    #[test]
     fn rejects_invalid_names_and_changed_parent_workspace_or_plan() {
         let fixture = Fixture::new();
         let mut request = fixture.request();
         for invalid in [
             "../escape",
             "con",
-            "com1",
+            "COM1.txt",
+            "LPT².log",
             "lpt9",
-            "Upper",
-            "has space",
-            "with.dot",
+            ".",
+            "..",
+            "has\\separator",
+            "drive:alternate",
+            "trailing.",
+            "leading space ",
+            "control\ncharacter",
+            "Default",
         ] {
             request.name = invalid.into();
             assert!(plan_create(&fixture.data, &request).is_err(), "{invalid}");

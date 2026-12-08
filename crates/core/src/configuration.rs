@@ -579,12 +579,12 @@ fn register(
         .as_deref()
         .unwrap_or(&manifest.name);
     if snapshot.inspection.project_id.is_some() {
-        store.rename_project(id, &manifest.name)?;
+        store.rename_project(id, manifest.display_name())?;
         store.record_event("project_configuration", id)?;
     } else {
         store.insert_project(&ProjectRecord {
             id: id.into(),
-            name: manifest.name.clone(),
+            name: manifest.display_name().to_owned(),
             root: snapshot.inspection.root.clone(),
         })?;
         store.record_event("project_import", id)?;
@@ -809,7 +809,7 @@ fn editable_form(manifest: &Manifest, text: &str) -> Option<ConfigForm> {
         .collect();
     let site = manifest.site.as_ref().map(config_site);
     Some(ConfigForm {
-        name: manifest.name.clone(),
+        name: manifest.display_name().to_owned(),
         scopes,
         services,
         site,
@@ -860,7 +860,12 @@ fn render(snapshot: &Snapshot, base: &ConfigForm, next: &ConfigForm) -> Result<S
     if !top.contains_key("schema") {
         top.insert("schema", value(2));
     }
-    set_changed(top, "name", &next.name, Some(&base.name));
+    let title_key = if top.contains_key("display_name") {
+        "display_name"
+    } else {
+        "name"
+    };
+    set_changed(top, title_key, &next.name, Some(&base.name));
     if !top.contains_key("name") {
         top.insert("name", value(&next.name));
     }

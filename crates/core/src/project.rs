@@ -110,7 +110,7 @@ pub fn import_project(data_dir: &Path, path: &Path) -> Result<ProjectView> {
     let store = Store::open(data_dir)?;
     let root_text = crate::paths::plain_path(root).display().to_string();
     if let Some(existing) = store.project_by_root(&root_text)? {
-        store.rename_project(&existing.id, &manifest.name)?;
+        store.rename_project(&existing.id, manifest.display_name())?;
         store.record_event("project_import", &existing.id)?;
         return project_view(data_dir, &existing.id);
     }
@@ -124,7 +124,7 @@ pub fn import_project(data_dir: &Path, path: &Path) -> Result<ProjectView> {
     }
     store.insert_project(&ProjectRecord {
         id: manifest.name.clone(),
-        name: manifest.name.clone(),
+        name: manifest.display_name().to_owned(),
         root: root_text,
     })?;
     store.record_event("project_import", &manifest.name)?;
@@ -547,7 +547,7 @@ fn view_one(store: &Store, project: &ProjectRecord) -> Result<ProjectView> {
     let (manager, manager_detail) = manager_fields(Path::new(&project.root), &manifest);
     Ok(ProjectView {
         id: project.id.clone(),
-        name: manifest.name,
+        name: manifest.display_name().to_owned(),
         root: crate::paths::plain_path(PathBuf::from(&project.root))
             .display()
             .to_string(),

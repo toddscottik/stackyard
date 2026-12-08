@@ -197,27 +197,46 @@ pub fn recipes() -> Vec<RecipeInfo> {
     items
 }
 
-/// Render a starter using a lowercase slug for its project name.
+/// Render a starter using a project title that can also serve as its folder name.
 pub fn render_recipe(id: &str, manager: &str, name: &str) -> Result<RenderedRecipe> {
-    if name.is_empty()
-        || name.len() > 48
-        || !name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        || !name.as_bytes()[0].is_ascii_lowercase()
-    {
-        return Err(Error::InvalidMessage(
-            "project name must be a lowercase slug beginning with a letter".into(),
-        ));
-    }
+    let derived_id = crate::create::derived_project_id(name)?;
+    render_named_recipe(id, manager, derived_id.as_deref().unwrap_or(name), name)
+}
+
+pub(crate) fn render_named_recipe(
+    id: &str,
+    manager: &str,
+    project_id: &str,
+    name: &str,
+) -> Result<RenderedRecipe> {
     let entry = definition(id, manager).ok_or_else(|| {
         Error::InvalidMessage(format!("unsupported recipe/manager: {id}/{manager}"))
     })?;
+    let title_literal = serde_json::Value::String(name.into()).to_string();
+    let quoted_name = &title_literal[1..title_literal.len() - 1];
     let files: Vec<_> = entry
         .files
         .iter()
         .map(|(path, bytes)| {
-            let content = String::from_utf8_lossy(bytes).replace("__STACKYARD_NAME__", name);
+            let template = String::from_utf8_lossy(bytes);
+            let marker = "__STACKYARD_NAME__";
+            let content = match *path {
+                _ if name == project_id => template.replace(marker, name),
+                "stackyard.toml" => {
+                    let display_name = toml_edit::Value::from(name);
+                    template.replace(
+                        &format!("name = \"{marker}\""),
+                        &format!("name = \"{project_id}\"\ndisplay_name = {display_name}"),
+                    )
+                }
+                "package.json" | "package-lock.json" => template.replace(marker, project_id),
+                "app/page.js" => template.replace(marker, &format!("{{{title_literal}}}")),
+                // Flask returns HTML here. The other markup characters are rejected in folder names.
+                "app.py" if id == "flask-app" => {
+                    template.replace(marker, &quoted_name.replace('&', "&amp;"))
+                }
+                _ => template.replace(marker, quoted_name),
+            };
             ((*path).to_string(), content.into_bytes())
         })
         .collect();
@@ -298,7 +317,50 @@ mod tests {
             assert!(text.contains("port = \"auto\""));
             assert!(!text.contains("__STACKYARD_NAME__"));
         }
-        assert!(render_recipe("node-http", "npm", "Bad_Name").is_err());
         assert!(render_recipe("node-http", "npm", "../escape").is_err());
+    }
+
+    #[test]
+    fn display_name_renders_as_text_and_package_names_remain_valid() {
+        let display_name = "Café {North} & O'Brien";
+        for (id, manager) in [
+            ("node-http", "npm"),
+            ("node-http", "pnpm"),
+            ("next-app", "pnpm"),
+            ("flask-app", "pip"),
+            ("fastapi-app", "pip"),
+        ] {
+            let rendered = render_recipe(id, manager, display_name).unwrap();
+            let files: std::collections::BTreeMap<_, _> = rendered.files.into_iter().collect();
+            let manifest =
+                crate::parse_manifest(std::str::from_utf8(&files["stackyard.toml"]).unwrap())
+                    .unwrap();
+            assert_eq!(manifest.display_name(), display_name);
+            assert_ne!(manifest.name, display_name);
+            if let Some(package) = files.get("package.json") {
+                let package: serde_json::Value = serde_json::from_slice(package).unwrap();
+                assert_eq!(package["name"], manifest.name);
+            }
+            if let Some(lock) = files.get("package-lock.json") {
+                let lock: serde_json::Value = serde_json::from_slice(lock).unwrap();
+                assert_eq!(lock["name"], manifest.name);
+                assert_eq!(lock["packages"][""]["name"], manifest.name);
+            }
+            match id {
+                "node-http" => assert!(std::str::from_utf8(&files["server.js"])
+                    .unwrap()
+                    .contains(display_name)),
+                "next-app" => assert!(std::str::from_utf8(&files["app/page.js"])
+                    .unwrap()
+                    .contains(&format!("{{\"{display_name}\"}}"))),
+                "flask-app" => assert!(std::str::from_utf8(&files["app.py"])
+                    .unwrap()
+                    .contains("Café {North} &amp; O'Brien")),
+                "fastapi-app" => assert!(std::str::from_utf8(&files["app.py"])
+                    .unwrap()
+                    .contains(display_name)),
+                _ => unreachable!(),
+            }
+        }
     }
 }

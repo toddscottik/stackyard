@@ -1,5 +1,15 @@
 # Stage 11 project creation evidence
 
+## 8 December 2026 creation follow-up
+
+A Windows Flask starter created by the user reached PyPI but pip repeatedly failed DNS resolution for an NVIDIA extra index inherited from system and user pip configuration. The project still had its original starter requirements and a matching creation receipt. For this case the engine now skips inherited pip extra indexes for the install process. It preserves the configured primary index, offline settings and wheelhouses. Imported projects and edited requirements keep their configured behavior.
+
+The creation screen shows the destination and selected tools as you edit. Review shows the source files and runtime downloads. After generation the install screen reads direct dependencies and versions from the project's own declarations. It shows task output and provides a retry in place after failure. Project names can contain spaces, capitals and Unicode. The name is kept in the folder and project view. Stackyard derives a separate manifest ID when needed and retains existing lowercase IDs and reviewed plans.
+
+The frontend built and all four desktop unit tests passed. An isolated Edge run with fixture IPC responses exercised the Cyrillic name, Flask requirements, install failure, and successful retry at desktop and narrow widths. A disposable CPython 3.12.3 environment with pip 24.0 reproduced the extra-index override and installed Flask 3.1.3 from the retained wheelhouse. Formatting, strict workspace Clippy and the embedded Windows candidate build passed. Integrated native verification remains pending under the [Windows antivirus review](S17-2-WINDOWS.md#antivirus-report). The user's project and system pip configuration were left intact.
+
+## Original Windows run
+
 6 November 2026. Windows 10 Pro build 19045 x64, Rust 1.99.1, and WebView2
 156.0.4314.58. Tests used disposable Stackyard data directories and project
 paths with spaces and Cyrillic characters. Native macOS 14.5 arm64 acceptance
