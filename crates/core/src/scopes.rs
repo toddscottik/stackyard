@@ -6,6 +6,8 @@ use std::path::{Component, Path, PathBuf};
 use crate::manifest::{EnvironmentOwnership, ManagerKind, Manifest, RuntimeRole, ScopeSpec};
 use crate::{Error, PackageRecord, Result, Store};
 
+pub const PROJECT_VENV: &str = ".venv";
+
 #[derive(Debug, Clone)]
 pub struct ResolvedScope {
     pub spec: ScopeSpec,
@@ -332,7 +334,23 @@ pub fn resolved_environment(
         EnvironmentOwnership::Managed => {
             scope_environment_dir(data, project, &scope.id, manifest.schema)
         }
-        EnvironmentOwnership::Project => canonical_scope_dir(root, &scope.directory)?.join(".venv"),
+        EnvironmentOwnership::Project => {
+            let path = canonical_scope_dir(root, &scope.directory)?.join(PROJECT_VENV);
+            if scope.runtime == RuntimeRole::Python {
+                match path.symlink_metadata() {
+                    Ok(meta) if !meta.is_dir() || crate::create::is_redirect(&meta) => {
+                        return Err(Error::InvalidMessage(format!(
+                            "The project environment must be an ordinary directory at {}",
+                            path.display()
+                        )));
+                    }
+                    Ok(_) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(Error::io("inspect project environment", error)),
+                }
+            }
+            path
+        }
     };
     if scope.environment == EnvironmentOwnership::Managed {
         let data_canonical = data

@@ -33,6 +33,7 @@ export type CreateRequest = {
 export type CreatePlan = {
   request: CreateRequest;
   project_id?: string;
+  virtual_environment?: string;
   target: string;
   fingerprint: string;
   files: string[];

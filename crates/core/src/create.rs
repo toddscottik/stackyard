@@ -14,6 +14,7 @@ use crate::recipes::{recipes, render_named_recipe};
 use crate::store::Store;
 
 const RECEIPT: &str = ".stackyard-create";
+const ENVIRONMENT_RECEIPT: &str = ".stackyard-environment";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComponentChoice {
@@ -44,6 +45,8 @@ pub struct CreatePlan {
     // Omit this for original slug-based requests so old plans retain their fingerprint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtual_environment: Option<String>,
 }
 
 impl CreatePlan {
@@ -74,6 +77,64 @@ pub fn verify_create_plan(data: &Path, plan: &CreatePlan) -> Result<CreatePlan> 
     Ok(verify_snapshot(data, plan)?.plan)
 }
 
+/// Claim the final environment directory beneath an already published starter.
+pub fn prepare_create_environment(root: &Path, plan: &CreatePlan) -> Result<PathBuf> {
+    let path = root.join(crate::scopes::PROJECT_VENV);
+    if plan.virtual_environment.as_deref() != Some(crate::scopes::PROJECT_VENV)
+        || !matches_file(
+            &root.join(RECEIPT),
+            &receipt(&plan.fingerprint, &directory_identity(root)?),
+        )?
+    {
+        return Err(failed(
+            "The reviewed project source changed before environment creation.",
+        ));
+    }
+    match fs::create_dir(&path) {
+        Ok(()) => {}
+        Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(source) => {
+            return Err(path_error(
+                "create project virtual environment",
+                &path,
+                source,
+            ))
+        }
+    }
+    let identity = directory_identity(&path)?;
+    let marker = path.join(ENVIRONMENT_RECEIPT);
+    let expected = receipt(&plan.fingerprint, &identity);
+    if matches_file(&marker, &expected)? {
+        return Ok(path);
+    }
+    let mut entries = fs::read_dir(&path)
+        .map_err(|source| path_error("inspect project virtual environment", &path, source))?;
+    if entries.next().is_some() {
+        return Err(failed(format!(
+            "{} already contains files. Move that directory before retrying creation.",
+            path.display()
+        )));
+    }
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&marker)
+        .and_then(|mut file| file.write_all(&expected))
+        .map_err(|source| {
+            path_error(
+                "record project virtual environment ownership",
+                &marker,
+                source,
+            )
+        })?;
+    if directory_identity(&path)? != identity {
+        return Err(failed(
+            "The project virtual environment directory changed during creation.",
+        ));
+    }
+    Ok(path)
+}
+
 pub fn generate_create(data: &Path, plan: &CreatePlan, cancel: &AtomicBool) -> Result<PathBuf> {
     let reviewed = verify_snapshot(data, plan)?;
     let target = PathBuf::from(&plan.target);
@@ -97,7 +158,7 @@ pub fn generate_create(data: &Path, plan: &CreatePlan, cancel: &AtomicBool) -> R
             return Ok(false);
         }
         if directory_identity(&stage)? != stage_identity
-            || !matches_receipt(&stage, plan, &reviewed.files, false)?
+            || !matches_receipt(&stage, plan, &reviewed.files, false, false)?
         {
             return Err(failed(format!(
                 "staging directory changed at {}",
@@ -247,12 +308,14 @@ fn snapshot(data: &Path, request: &CreateRequest) -> Result<Snapshot> {
         launch_command: rendered.launch_command,
         notes,
         project_id: derived_id,
+        virtual_environment: (recipe.runtime == "python")
+            .then(|| crate::scopes::PROJECT_VENV.into()),
     };
     digest_value(&mut inputs, &plan)?;
     plan.fingerprint = hex::encode(inputs.finalize());
     let generated = match optional_metadata(&target)? {
         Some(meta) if real_directory(&meta) => {
-            if !matches_receipt(&target, &plan, &rendered.files, registered)? {
+            if !matches_receipt(&target, &plan, &rendered.files, registered, true)? {
                 return Err(occupied(&target));
             }
             true
@@ -603,6 +666,7 @@ fn matches_receipt(
     plan: &CreatePlan,
     files: &[(String, Vec<u8>)],
     registered: bool,
+    published: bool,
 ) -> Result<bool> {
     let identity = directory_identity(target)?;
     if !matches_file(
@@ -642,7 +706,15 @@ fn matches_receipt(
             {
                 let entry = entry
                     .map_err(|source| path_error("read generated entry", &absolute, source))?;
-                if !expected_entries.contains(&dir.join(entry.file_name())) {
+                let relative = dir.join(entry.file_name());
+                if published
+                    && plan.virtual_environment.is_some()
+                    && relative == Path::new(crate::scopes::PROJECT_VENV)
+                    && directory_identity(&entry.path()).is_ok()
+                {
+                    continue;
+                }
+                if !expected_entries.contains(&relative) {
                     return Ok(false);
                 }
             }
@@ -1185,6 +1257,33 @@ mod tests {
         let manifest = crate::load_manifest(&root).unwrap();
         assert_eq!(manifest.name, plan.project_id());
         assert_eq!(manifest.display_name(), &request.name);
+    }
+
+    #[test]
+    fn project_environment_retry_preserves_existing_files() {
+        let fixture = Fixture::new();
+        let plan = plan_create(&fixture.data, &fixture.request()).unwrap();
+        assert_eq!(plan.virtual_environment.as_deref(), Some(".venv"));
+        let root = generate_create(&fixture.data, &plan, &AtomicBool::new(false)).unwrap();
+        let environment = root.join(".venv");
+        fs::create_dir(&environment).unwrap();
+        let file = environment.join("existing.txt");
+        fs::write(&file, b"preserve").unwrap();
+        assert!(prepare_create_environment(&root, &plan).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"preserve");
+        fs::remove_file(&file).unwrap();
+
+        assert_eq!(
+            prepare_create_environment(&root, &plan).unwrap(),
+            environment
+        );
+        fs::write(&file, b"partial environment").unwrap();
+        assert_eq!(verify_create_plan(&fixture.data, &plan).unwrap(), plan);
+        assert_eq!(
+            prepare_create_environment(&root, &plan).unwrap(),
+            environment
+        );
+        assert_eq!(fs::read(file).unwrap(), b"partial environment");
     }
 
     #[test]

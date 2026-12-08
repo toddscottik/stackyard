@@ -1,5 +1,11 @@
 # Stage 11 project creation evidence
 
+## Project-local Python environment
+
+New Flask and FastAPI starters use scope ownership `project`. Stackyard shows `.venv` in the creation review, publishes the source, then creates the environment at its final path before registration. A failed provision keeps the source available for retry. The generated Git ignore rules cover the virtual environment and the local creation receipt. Earlier starter projects keep the environment path declared in their own manifest.
+
+On Windows 10 build 19045 x64, the retained CPython 3.12.16 created disposable `.venv` directories under paths with spaces and accented characters. pip installed Flask 3.1.3 and FastAPI 0.162.0 with Uvicorn 0.54.0 from the existing wheelhouse. Import paths resolved under the respective project environments. The embedded Windows build and static checks passed. Native Stackyard lifecycle execution remains pending under the [Windows antivirus review](S17-2-WINDOWS.md#antivirus-report).
+
 ## 8 December 2026 creation follow-up
 
 A Windows Flask starter created by the user reached PyPI but pip repeatedly failed DNS resolution for an NVIDIA extra index inherited from system and user pip configuration. The project still had its original starter requirements and a matching creation receipt. For this case the engine now skips inherited pip extra indexes for the install process. It preserves the configured primary index, offline settings and wheelhouses. Imported projects and edited requirements keep their configured behavior.

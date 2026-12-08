@@ -89,6 +89,10 @@ const NEXT: &[(&str, &[u8])] = &[
 ];
 const FLASK: &[(&str, &[u8])] = &[
     (
+        ".gitignore",
+        include_bytes!("../../../fixtures/starters/python.gitignore"),
+    ),
+    (
         "app.py",
         include_bytes!("../../../fixtures/starters/flask-app/app.py"),
     ),
@@ -102,6 +106,10 @@ const FLASK: &[(&str, &[u8])] = &[
     ),
 ];
 const FASTAPI: &[(&str, &[u8])] = &[
+    (
+        ".gitignore",
+        include_bytes!("../../../fixtures/starters/python.gitignore"),
+    ),
     (
         "app.py",
         include_bytes!("../../../fixtures/starters/fastapi-app/app.py"),
@@ -162,7 +170,7 @@ fn definition(id: &str, manager: &str) -> Option<Definition> {
     Some(Definition {
         info: RecipeInfo {
             id: id.into(),
-            version: if id == "next-app" { 2 } else { 1 },
+            version: if id == "node-http" { 1 } else { 2 },
             title: match id {
                 "node-http" => "Node HTTP",
                 "next-app" => "Next.js",

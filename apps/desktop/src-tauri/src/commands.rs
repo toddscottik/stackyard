@@ -155,7 +155,9 @@ pub async fn plan_create(
 }
 
 #[tauri::command]
-pub async fn apply_create(plan: stackyard_core::create::CreatePlan) -> Result<TaskView, String> {
+pub async fn apply_create(
+    plan: Box<stackyard_core::create::CreatePlan>,
+) -> Result<TaskView, String> {
     task(call(Command::ApplyCreate { plan }).await?)
 }
 

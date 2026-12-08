@@ -26,7 +26,13 @@ pub async fn run(data_dir: &Path, args: &[String]) -> Result<()> {
         {
             let plan = read_plan(file)?;
             let dir = ensure_engine(data_dir).await?;
-            let started = roundtrip(&dir, Command::ApplyCreate { plan }).await?;
+            let started = roundtrip(
+                &dir,
+                Command::ApplyCreate {
+                    plan: Box::new(plan),
+                },
+            )
+            .await?;
             super::print_outcome(&started);
             if !flags.is_empty() {
                 super::wait_task(&dir, &started).await?;

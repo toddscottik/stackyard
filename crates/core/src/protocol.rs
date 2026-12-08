@@ -191,7 +191,7 @@ pub enum Command {
         request: crate::create::CreateRequest,
     },
     ApplyCreate {
-        plan: crate::create::CreatePlan,
+        plan: Box<crate::create::CreatePlan>,
     },
     RecordCreateRuntime {
         role: String,

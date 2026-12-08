@@ -384,6 +384,7 @@ export function CreateProject({ dataDir, enabled, packages, catalog, inventoryRe
         {planDownloads.length ? <ul className="create-packages">
           {planDownloads.map((item) => <li key={item.id}><strong>{item.name}</strong><span className="mono">{item.version}</span></li>)}
         </ul> : <p className="hint">Uses the selected local runtime and tools.</p>}
+        {plan.virtual_environment && <p className="hint">Creation sets up a Python environment in <code className="mono">{plan.virtual_environment}</code> inside the project.</p>}
         <p className="hint">You’ll see the packages declared by the starter before installing them.</p>
         <div className="row create-actions">
           <button type="button" className="btn primary" disabled={!enabled || !activity.ready || draftLocked}
@@ -426,6 +427,7 @@ export function CreateProject({ dataDir, enabled, packages, catalog, inventoryRe
         <h2 id="create-ready-heading" tabIndex={-1} ref={stageHeading}>{created.name} {generationConfirmed ? "was created" : "is registered"}</h2>
         <p className="mono create-path">{created.root}</p>
         <h3>Project dependencies</h3>
+        {plan?.virtual_environment && <p className="hint">Python packages install into this project’s <code className="mono">{plan.virtual_environment}</code>.</p>}
         {!dependencyScope && <p className="hint">No dependency scope is configured for this project.</p>}
         {dependencyScope && !dependencies.value && !dependencies.error && <p className="hint" role="status">
           {enabled ? "Reading project requirements…" : "Connect to the engine to read project requirements."}

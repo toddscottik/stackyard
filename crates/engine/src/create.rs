@@ -4,7 +4,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use stackyard_core::create::{generate_create, verify_create_plan, CreatePlan};
+use stackyard_core::create::{
+    generate_create, prepare_create_environment, verify_create_plan, ComponentChoice, CreatePlan,
+};
 use stackyard_core::{CatalogPackage, Error, Outcome, PackageRecord, ProjectRecord, Result, Store};
 
 use crate::{control, jobs::Jobs, queue_package_install, tasks::TaskBoard};
@@ -103,6 +105,29 @@ fn apply(
     report("Generating source");
     let root = generate_create(data_dir, plan, cancel)?;
     check_cancel(cancel, name)?;
+    if plan.virtual_environment.is_some() && store.get_project(plan.project_id())?.is_none() {
+        stackyard_core::project_actions::require_unprivileged()?;
+        let runtime = creation_package(&store, &plan.request.runtime)?;
+        let environment = prepare_create_environment(&root, plan)?;
+        let log = data_dir
+            .join("logs")
+            .join(plan.project_id())
+            .join("create-environment.log");
+        control::provision_virtual_environment(
+            Path::new(&runtime.launch),
+            &environment,
+            cancel,
+            &log,
+            &report,
+        )?;
+        if !stackyard_core::venv_python(&environment).is_file() {
+            return Err(Error::OperationFailed(format!(
+                "Python did not create an executable in {}. Retry generation to finish setup.",
+                environment.display()
+            )));
+        }
+        check_cancel(cancel, name)?;
+    }
     report("Registering project");
     verify_create_plan(data_dir, plan)
         .and_then(|_| register(data_dir, plan, &root))
@@ -121,20 +146,10 @@ fn apply(
 fn register(data_dir: &Path, plan: &CreatePlan, root: &Path) -> Result<()> {
     let store = Store::open(data_dir)?;
     let request = &plan.request;
-    let mut packages: Vec<PackageRecord> = Vec::new();
-    for choice in std::iter::once(&request.runtime).chain(request.tool.iter()) {
-        let package = store
-            .get_package(&choice.id)?
-            .filter(|entry| Path::new(&entry.launch).is_file())
-            .ok_or_else(|| Error::PackageNotFound {
-                id: choice.id.clone(),
-            })?;
-        if choice.kind == "catalog" {
-            let artifact = stackyard_core::find_package(&choice.id)?;
-            require_verified_cache(&package, &artifact)?;
-        }
-        packages.push(package);
-    }
+    let packages = std::iter::once(&request.runtime)
+        .chain(request.tool.iter())
+        .map(|choice| creation_package(&store, choice))
+        .collect::<Result<Vec<_>>>()?;
     let project = ProjectRecord {
         id: plan.project_id().into(),
         name: request.name.clone(),
@@ -143,6 +158,20 @@ fn register(data_dir: &Path, plan: &CreatePlan, root: &Path) -> Result<()> {
             .to_string(),
     };
     store.register_created_project(&project, &packages)
+}
+
+fn creation_package(store: &Store, choice: &ComponentChoice) -> Result<PackageRecord> {
+    let package = store
+        .get_package(&choice.id)?
+        .filter(|entry| Path::new(&entry.launch).is_file())
+        .ok_or_else(|| Error::PackageNotFound {
+            id: choice.id.clone(),
+        })?;
+    if choice.kind == "catalog" {
+        let artifact = stackyard_core::find_package(&choice.id)?;
+        require_verified_cache(&package, &artifact)?;
+    }
+    Ok(package)
 }
 
 fn cached(store: &Store, artifact: &CatalogPackage) -> Result<bool> {

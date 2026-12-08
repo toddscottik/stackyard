@@ -7,7 +7,7 @@ directory = "."
 runtime = "python"
 manager = "pip"
 lockfile_root = "."
-environment = "managed"
+environment = "project"
 
 [[service]]
 id = "web"

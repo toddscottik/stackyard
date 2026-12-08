@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use stackyard_core::scopes::ResolvedScope;
 use stackyard_core::{
     manifest_fingerprint, project_view, read_log, service_launch, service_log_path, DepAction,
-    DepRequest, EnvironmentOwnership, Error, ManagerKind, Outcome, Result, Toolchain,
+    DepRequest, Error, ManagerKind, Outcome, Result, Toolchain,
 };
 
 use crate::group;
@@ -354,38 +354,7 @@ fn run_dependency(
                 .to_string())
         },
         create_venv: &|python, target| {
-            let phase = "preparing: creating the selected scope virtual environment";
-            progress("preparing: creating the selected scope virtual environment (90s limit)");
-            let offset = std::fs::metadata(&preparation_log)
-                .map(|meta| meta.len())
-                .unwrap_or(0);
-            let command = stackyard_core::PlannedCommand {
-                program: python.to_path_buf(),
-                args: vec!["-m".into(), "venv".into(), target.display().to_string()],
-                env: Vec::new(),
-                env_remove: Vec::new(),
-                working_directory: target.parent().unwrap_or(Path::new(".")).to_path_buf(),
-            };
-            let status = run_command(
-                &command,
-                &[],
-                cancel,
-                Duration::from_secs(90),
-                CommandOutput {
-                    path: &preparation_log,
-                    start: offset,
-                    phase,
-                    progress,
-                },
-            )?;
-            if status.success() {
-                Ok(())
-            } else {
-                Err(Error::OperationFailed(format!(
-                    "virtual environment creation failed ({status})\n{}",
-                    log_since(&preparation_log, offset, 2_000)
-                )))
-            }
+            provision_virtual_environment(python, target, cancel, &preparation_log, progress)
         },
     };
     let plan_result = stackyard_core::plan_dependency_with(
@@ -537,7 +506,6 @@ fn use_starter_pip_index_policy(
 ) -> bool {
     action == DepAction::Install
         && resolved.manager == ManagerKind::Pip
-        && resolved.spec.environment == EnvironmentOwnership::Managed
         && stackyard_core::contained_dir(root, Path::new(".")).is_ok_and(|dir| dir == install_dir)
         && has_unmodified_starter_requirements(install_dir)
         && stackyard_core::create::has_create_receipt(root)
@@ -588,6 +556,49 @@ fn installed_list_is_empty(manager: stackyard_core::ManagerKind, output: &str) -
         }),
         Composer => output.split_whitespace().collect::<String>() == r#"{"installed":[]}"#,
     }
+}
+
+pub(crate) fn provision_virtual_environment(
+    python: &Path,
+    target: &Path,
+    cancel: &AtomicBool,
+    log_path: &Path,
+    progress: &dyn Fn(&str),
+) -> Result<()> {
+    let phase = "Creating Python virtual environment";
+    progress("Creating Python virtual environment (90s limit)");
+    let offset = std::fs::metadata(log_path).map_or(0, |meta| meta.len());
+    let command = stackyard_core::PlannedCommand {
+        program: python.to_path_buf(),
+        args: vec![
+            "-I".into(),
+            "-m".into(),
+            "venv".into(),
+            target.display().to_string(),
+        ],
+        env: Vec::new(),
+        env_remove: Vec::new(),
+        working_directory: target.parent().unwrap_or(Path::new(".")).to_path_buf(),
+    };
+    let status = run_command(
+        &command,
+        &[],
+        cancel,
+        Duration::from_secs(90),
+        CommandOutput {
+            path: log_path,
+            start: offset,
+            phase,
+            progress,
+        },
+    )?;
+    if status.success() {
+        return Ok(());
+    }
+    Err(Error::OperationFailed(format!(
+        "Virtual environment creation failed ({status})\n{}",
+        log_since(log_path, offset, 2_000)
+    )))
 }
 
 struct CommandOutput<'a> {
@@ -647,7 +658,7 @@ fn run_command(
         if started.elapsed() > limit {
             group.force_stop();
             return Err(Error::OperationFailed(format!(
-                "{phase} exceeded {}s; rerun the dependency operation to recover the partial environment\n{}",
+                "{phase} exceeded {}s. Retry the operation to continue.\n{}",
                 limit.as_secs(),
                 log_since(log_path, log_start, 2_000)
             )));

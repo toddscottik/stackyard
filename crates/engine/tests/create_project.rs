@@ -36,19 +36,32 @@ async fn reviewed_source_and_scope_register_once_over_ipc() {
     let data = stackyard_core::prepare_data_dir(&root.join("engine")).unwrap();
     let parent = root.join("projets générés");
     fs::create_dir(&parent).unwrap();
-    let runtime = root.join("recorded-python");
-    fs::write(
-        &runtime,
-        b"Preview and apply must not execute this fixture.",
-    )
-    .unwrap();
+    let python = std::env::var_os("STACKYARD_TEST_SCOPE_PYTHON").map(PathBuf::from);
+    let (role, version, recipe, manager, source) = if python.is_some() {
+        ("python", "3.12.16", "flask-app", "pip", "app.py")
+    } else {
+        eprintln!("Using the Node source fixture. Set STACKYARD_TEST_SCOPE_PYTHON for native venv provisioning.");
+        ("node", "24.22.2", "node-http", "npm", "server.js")
+    };
+    let runtime = python.unwrap_or_else(|| {
+        let runtime = root.join("recorded-node");
+        fs::write(
+            &runtime,
+            b"Node source generation does not execute this fixture.",
+        )
+        .unwrap();
+        let npm = root.join("node_modules").join("npm").join("bin");
+        fs::create_dir_all(&npm).unwrap();
+        fs::write(npm.join("npm-cli.js"), b"// npm source fixture").unwrap();
+        runtime
+    });
     let store = Store::open(&data).unwrap();
     store
         .insert_package(&PackageRecord {
-            id: "recorded-python".into(),
+            id: "recorded-runtime".into(),
             kind: "runtime".into(),
-            name: "python".into(),
-            version: "3.12.16".into(),
+            name: role.into(),
+            version: version.into(),
             target: stackyard_core::current_target().into(),
             source: "existing".into(),
             path: root.display().to_string(),
@@ -67,11 +80,11 @@ async fn reviewed_source_and_scope_register_once_over_ipc() {
     let request = CreateRequest {
         parent: parent.display().to_string(),
         name: "Café Starter".into(),
-        recipe: "flask-app".into(),
-        manager: "pip".into(),
+        recipe: recipe.into(),
+        manager: manager.into(),
         runtime: ComponentChoice {
             kind: "installed".into(),
-            id: "recorded-python".into(),
+            id: "recorded-runtime".into(),
         },
         tool: None,
     };
@@ -88,16 +101,31 @@ async fn reviewed_source_and_scope_register_once_over_ipc() {
     assert!(store.get_project(&project_id).unwrap().is_none());
 
     let finished_id = apply(&engine.data, (*plan).clone()).await;
-    assert!(target.join("app.py").is_file());
+    assert!(target.join(source).is_file());
+    let environment = target.join(".venv");
+    if role == "python" {
+        assert_eq!(plan.virtual_environment.as_deref(), Some(".venv"));
+        let executable = stackyard_core::venv_python(&environment);
+        assert!(executable.is_file());
+        assert!(!engine.data.join("environments").exists());
+        assert_eq!(
+            stackyard_core::load_manifest(&target).unwrap().scopes[0].environment,
+            stackyard_core::EnvironmentOwnership::Project
+        );
+        fs::write(environment.join("keep.txt"), b"keep on retry").unwrap();
+    } else {
+        assert!(plan.virtual_environment.is_none());
+        assert!(!environment.exists());
+    }
     assert_eq!(
         store
-            .get_scope_selection(&project_id, "app", "python")
+            .get_scope_selection(&project_id, "app", role)
             .unwrap()
             .as_deref(),
-        Some("recorded-python")
+        Some("recorded-runtime")
     );
-    assert!(store.get_selection("default", "python").unwrap().is_none());
-    let original = fs::read(target.join("app.py")).unwrap();
+    assert!(store.get_selection("default", role).unwrap().is_none());
+    let original = fs::read(target.join(source)).unwrap();
     roundtrip(&engine.data, Command::Stop).await.unwrap();
     engine.thread.take().unwrap().join().unwrap().unwrap();
 
@@ -128,11 +156,17 @@ async fn reviewed_source_and_scope_register_once_over_ipc() {
     assert_eq!(project.id, project_id);
     assert_eq!(project.name, "Café Starter");
     assert_eq!(Path::new(&project.root), target);
-    assert_eq!(fs::read(target.join("app.py")).unwrap(), original);
+    assert_eq!(fs::read(target.join(source)).unwrap(), original);
 
     apply(&engine.data, (*plan).clone()).await;
     assert_eq!(store.list_projects().unwrap().len(), 1);
-    assert_eq!(original, fs::read(target.join("app.py")).unwrap());
+    assert_eq!(original, fs::read(target.join(source)).unwrap());
+    if role == "python" {
+        assert_eq!(
+            fs::read(environment.join("keep.txt")).unwrap(),
+            b"keep on retry"
+        );
+    }
     drop(store);
 }
 
@@ -145,13 +179,17 @@ async fn wait_for_engine(data: &Path) {
 }
 
 async fn apply(data: &Path, plan: stackyard_core::create::CreatePlan) -> String {
-    let Outcome::Task { id, .. } = roundtrip(data, Command::ApplyCreate { plan })
-        .await
-        .unwrap()
-    else {
+    let Outcome::Task { id, .. } = roundtrip(
+        data,
+        Command::ApplyCreate {
+            plan: Box::new(plan),
+        },
+    )
+    .await
+    .unwrap() else {
         panic!("expected a creation task");
     };
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + Duration::from_secs(100);
     loop {
         let Outcome::Task { state, message, .. } = roundtrip(
             data,
