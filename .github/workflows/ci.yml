@@ -20,7 +20,7 @@ jobs:
       - name: Test the Windows workspace without elevation
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./.github/scripts/test-windows.ps1
+        run: ./.github/scripts/test-windows.ps1 --workspace --no-fail-fast
       - name: Test the workspace
         if: runner.os != 'Windows'
         run: cargo test --workspace

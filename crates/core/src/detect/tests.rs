@@ -297,10 +297,12 @@ fn symlinks_cannot_supply_metadata_or_project_roots() {
 #[cfg(windows)]
 #[test]
 fn junctions_cannot_supply_project_roots_or_candidate_metadata() {
-    let root = Fixture::new();
-    let outside = Fixture::new();
-    outside.put("package.json", NEXT);
-    let link = root.0.join("frontend");
+    let fixture = Fixture::new();
+    let root = fixture.0.join("project");
+    let outside = fixture.0.join("outside");
+    fs::create_dir(&root).unwrap();
+    fixture.put("outside/package.json", NEXT);
+    let link = root.join("frontend");
     let status = std::process::Command::new("powershell.exe")
         .args([
             "-NoProfile",
@@ -309,7 +311,7 @@ fn junctions_cannot_supply_project_roots_or_candidate_metadata() {
             "New-Item -ItemType Junction -Path $env:STACKYARD_DETECT_JUNCTION -Target $env:STACKYARD_DETECT_TARGET -ErrorAction Stop | Out-Null",
         ])
         .env("STACKYARD_DETECT_JUNCTION", &link)
-        .env("STACKYARD_DETECT_TARGET", &outside.0)
+        .env("STACKYARD_DETECT_TARGET", &outside)
         .output()
         .unwrap();
     assert!(
@@ -318,7 +320,7 @@ fn junctions_cannot_supply_project_roots_or_candidate_metadata() {
         String::from_utf8_lossy(&status.stderr)
     );
     assert_eq!(fs::read_to_string(link.join("package.json")).unwrap(), NEXT);
-    let result = root.detect();
+    let result = detect_project(&root).unwrap();
     let explicit = detect_project(&link);
     fs::remove_dir(link).unwrap();
     assert!(has_diagnostic(&result, "inspection_skipped"));

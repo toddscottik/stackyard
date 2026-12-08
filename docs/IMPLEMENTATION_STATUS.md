@@ -364,3 +364,25 @@ is pending.
 ## Stage 17.2 Windows coordinator handoff — 7 December 2026
 
 The Windows 10 candidate passed embedded desktop creation and lifecycle checks for all four starters and reopened a migrated schema-11 profile. Native PostgreSQL archive restore and application mapping passed after the engine began waiting for the launched server to accept queries. The configured PHP, Memcached, SQLite and Apache HTTPS fixtures passed. Continue the Windows browser, picker, restore and second-account IPC cases and the remaining macOS gates. [Windows candidate results and test exclusions](evidence/S17-2-WINDOWS.md)
+
+## Windows CI launcher startup — 8 December 2026
+
+The hosted job installed Rust 1.99.1 and the previous launcher exited with
+code 1 before the first Cargo diagnostic. The workflow now starts Cargo in
+the runner shell and uses Cargo's Windows target runner to launch each test
+executable under a verified non-elevated token. The launcher copies both
+output streams into the job log and propagates the child exit code. The
+import-detection junction fixture now keeps its project and outside target
+under one disposable directory.
+[Hosted startup failure](https://github.com/toddscottik/stackyard/actions/runs/48020265664/job/147319324652)
+
+On Windows 10 Pro build 19045 x64 with Rust 1.99.1, the updated command
+`pwsh -NoProfile -File .github/scripts/test-windows.ps1 --workspace --no-fail-fast`
+passed 183 tests on a snapshot of `1256f1b` plus the CI changes. The run
+included both junction tests and all eight project tests. The launcher probe
+verified stdout, stderr, quoted arguments, exit code 17, and a visible
+native launch error. Strict workspace Clippy, Rust formatting, workflow YAML
+and PowerShell parsing passed. The normal Cargo target measured 21.45 GiB
+before and 21.17 GiB after verification. The isolated test target used
+3.10 GiB, and the disposable source snapshot was removed. The hosted rerun
+is pending.

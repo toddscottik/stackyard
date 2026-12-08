@@ -1,6 +1,14 @@
 $ErrorActionPreference = 'Stop'
 
-Add-Type -Path (Join-Path $PSScriptRoot 'WindowsTestProcess.cs')
-$cargo = (Get-Command cargo.exe -CommandType Application).Source
-$repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-exit [WindowsTestProcess]::Run($cargo, 'test --workspace', $repo)
+$runner = @(
+    (Get-Process -Id $PID).Path
+    '-NoLogo'
+    '-NoProfile'
+    '-NonInteractive'
+    '-File'
+    (Join-Path $PSScriptRoot 'run-windows-test.ps1')
+)
+$runnerConfig = 'target.x86_64-pc-windows-msvc.runner=' + (ConvertTo-Json -InputObject $runner -Compress)
+Write-Host 'Starting Cargo workspace tests with the Windows test runner'
+& cargo --config $runnerConfig test @args
+exit $LASTEXITCODE

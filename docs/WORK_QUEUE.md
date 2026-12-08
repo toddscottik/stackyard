@@ -145,6 +145,7 @@ Activity task. [Windows recovery checks](evidence/S13-DEPENDENCY-RECOVERY.md)
 
 ## Windows CI project lifecycle and dependencies
 
-The Windows workflow launches the full workspace suite with a restricted
-token. The eight project tests passed locally. Check the next hosted run.
-[Windows CI verification](IMPLEMENTATION_STATUS.md#windows-ci-project-tests--7-december-2026)
+The Windows workflow starts Cargo normally and launches compiled tests with
+a non-elevated token. The full workspace passed locally with 183 tests.
+Hosted verification is pending.
+[Windows CI verification](IMPLEMENTATION_STATUS.md#windows-ci-launcher-startup--8-december-2026)

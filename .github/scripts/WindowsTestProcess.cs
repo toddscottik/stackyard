@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
@@ -52,11 +53,8 @@ public static class WindowsTestProcess
     private static extern IntPtr GetCurrentProcess();
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr GetStdHandle(int stream);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool DuplicateHandle(
-        IntPtr sourceProcess, IntPtr source, IntPtr targetProcess, out SafeFileHandle target,
+        IntPtr sourceProcess, SafeFileHandle source, IntPtr targetProcess, out SafeFileHandle target,
         uint access, bool inherit, uint options);
 
     [DllImport("kernel32.dll")]
@@ -68,9 +66,10 @@ public static class WindowsTestProcess
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetExitCodeProcess(SafeProcessHandle process, out int exitCode);
 
-    public static int Run(string executable, string arguments, string directory)
+    public static int Run(
+        string executable, string[] arguments, string directory, string stdoutPath, string stderrPath)
     {
-        // Keep the runner's user and environment so Cargo can use the installed toolchain.
+        // Keep the runner's user and environment so the test can access its fixtures.
         // A LUA token gives it standard-user rights even when UAC supplies no linked token.
         using (var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.MaximumAllowed))
         {
@@ -85,17 +84,21 @@ public static class WindowsTestProcess
                 if (elevated != 0)
                     throw new InvalidOperationException("The Windows CI test token is still elevated.");
 
-                return StartAndWait(token, executable, arguments, directory);
+                return StartAndWait(token, executable, arguments, directory, stdoutPath, stderrPath);
             }
         }
     }
 
     private static int StartAndWait(
-        SafeAccessTokenHandle token, string executable, string arguments, string directory)
+        SafeAccessTokenHandle token, string executable, string[] arguments, string directory,
+        string stdoutPath, string stderrPath)
     {
-        using (var input = InheritableStream(-10))
-        using (var output = InheritableStream(-11))
-        using (var error = InheritableStream(-12))
+        using (var stdin = File.OpenRead(@"\\.\NUL"))
+        using (var stdout = OpenOutput(stdoutPath))
+        using (var stderr = OpenOutput(stderrPath))
+        using (var input = InheritableHandle(stdin.SafeFileHandle))
+        using (var output = InheritableHandle(stdout.SafeFileHandle))
+        using (var error = InheritableHandle(stderr.SafeFileHandle))
         {
             var startup = new StartupInfo
             {
@@ -105,7 +108,13 @@ public static class WindowsTestProcess
                 Output = output.DangerousGetHandle(),
                 Error = error.DangerousGetHandle()
             };
-            var commandLine = new StringBuilder("\"" + executable + "\" " + arguments);
+            var commandLine = new StringBuilder();
+            AppendArgument(commandLine, executable);
+            foreach (var argument in arguments)
+            {
+                commandLine.Append(' ');
+                AppendArgument(commandLine, argument);
+            }
             if (!CreateProcessAsUser(token, executable, commandLine, IntPtr.Zero, IntPtr.Zero,
                 true, NoWindow, IntPtr.Zero, directory, ref startup, out var child))
                 throw LastError("CreateProcessAsUser");
@@ -122,12 +131,33 @@ public static class WindowsTestProcess
         }
     }
 
-    private static SafeFileHandle InheritableStream(int stream)
+    private static FileStream OpenOutput(string path)
     {
-        var handle = GetStdHandle(stream);
-        if (handle == IntPtr.Zero || handle == new IntPtr(-1))
-            return new SafeFileHandle(IntPtr.Zero, false);
+        return new FileStream(path, FileMode.Truncate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+    }
 
+    private static void AppendArgument(StringBuilder commandLine, string argument)
+    {
+        // Windows treats backslashes before a quote specially, including the closing quote.
+        commandLine.Append('"');
+        var backslashes = 0;
+        foreach (var character in argument)
+        {
+            if (character == '\\')
+            {
+                backslashes++;
+                continue;
+            }
+
+            var count = character == '"' ? 2 * backslashes + 1 : backslashes;
+            commandLine.Append('\\', count).Append(character);
+            backslashes = 0;
+        }
+        commandLine.Append('\\', 2 * backslashes).Append('"');
+    }
+
+    private static SafeFileHandle InheritableHandle(SafeFileHandle handle)
+    {
         var process = GetCurrentProcess();
         if (!DuplicateHandle(process, handle, process, out var copy, 0, true, SameAccess))
             throw LastError("DuplicateHandle");
