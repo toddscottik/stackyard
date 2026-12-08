@@ -11,7 +11,7 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
   databases: Databases | null;
   enabled: boolean;
   onDatabases: (view: Databases) => void;
-  onManageInstances: () => void;
+  onManageInstances: (setup?: boolean) => void;
   onRefresh: () => void;
   instanceTarget?: string;
   onBackup: (selection: string) => void;
@@ -60,7 +60,7 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
     <section className="project-panel" aria-labelledby="project-connections-heading">
     <header className="project-panel-heading">
       <h3 id="project-connections-heading">Connect a database</h3>
-      <button type="button" className="btn" id="manage-instances" onClick={onManageInstances}>Manage instances</button>
+      <button type="button" className="btn" id="manage-instances" onClick={() => onManageInstances()}>Manage instances</button>
     </header>
     {!databases && <p className="hint">Connection details appear when database status is available.</p>}
     <div className="row" role="group" aria-label="Connection type">
@@ -110,7 +110,9 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
       <h4>Create database and user</h4>
       {running.length === 0 && <div className="row">
         <p className="hint">Start a managed MySQL or PostgreSQL instance to create a database.</p>
-        <button type="button" className="btn" onClick={onManageInstances}>Set up an instance</button>
+        <button type="button" className="btn" id="set-up-instance" onClick={() => onManageInstances(instances.length === 0)}>
+          {instances.length ? "Start an instance" : "Set up an instance"}
+        </button>
       </div>}
       <form onSubmit={(event) => {
         event.preventDefault();

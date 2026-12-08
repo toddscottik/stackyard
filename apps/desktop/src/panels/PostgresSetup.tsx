@@ -1,19 +1,19 @@
 import { api } from "../api";
 import { useAction } from "../useAction";
 
-export function PostgresSetup({ onManageComponents, open }: { onManageComponents: () => void; open?: boolean }) {
+export function PostgresSetup({ onManageComponents }: { onManageComponents: () => void }) {
   const { states, run } = useAction();
   const download = states.download;
 
-  return <details className="postgres-setup" open={open}>
+  return <details className="postgres-setup">
     <summary>Set up PostgreSQL on macOS</summary>
     <ol>
       <li>Download the Universal build of Postgres.app for PostgreSQL 16 and move it to Applications.</li>
-      <li>In <strong>Components → Use an existing component</strong>, choose <strong>PostgreSQL</strong> and enter this file path.
+      <li>In <strong>Components → Add existing component</strong>, choose <strong>PostgreSQL</strong> and enter this file path.
         <code>/Applications/Postgres.app/Contents/Versions/16/bin/postgres</code>
         Use the corresponding version directory if you installed a different major version. Click <strong>Validate</strong>, then <strong>Record existing</strong>.</li>
-      <li>In <strong>Databases → Create instance</strong>, select the recorded package and choose <strong>Review instance</strong>, then <strong>Create and start</strong>.</li>
-      <li>In your project’s <strong>Databases</strong> tab, choose <strong>Create database and user</strong> and select the running instance.</li>
+      <li>In <strong>Database instances → New instance</strong>, select the recorded package and choose <strong>Review instance</strong>, then <strong>Create and start</strong>.</li>
+      <li>In your project’s <strong>Project databases</strong> tab, choose <strong>Create database and user</strong> and select the running instance.</li>
     </ol>
     <div className="row">
       <button type="button" className="btn" disabled={download?.pending}

@@ -47,6 +47,12 @@ The production frontend build, four desktop tests, and the fixture passed on Win
 
 Installation, usage references, and management now have distinct headings and dividers. File paths prefer wrapping at directory boundaries. The disposable Edge walkthrough shows PostgreSQL as the global default and as a database instance dependency. It checks divider and heading styles, keeps the full executable name on one line, and verifies that the removal restriction is visible at 1024 × 700, 1120 × 760, and 1440 × 900. Screenshots are in `.artifacts/component-detail-sections/`. The frontend build and four desktop tests passed.
 
+## Database instances rework
+
+The shared Database instances page opens on the instance table. New instance opens server and port setup, followed by a separate review of the server version, package source, endpoint and data path. From a project, recording a server returns to setup. After creation, Project databases opens with the running instance selected. The fleet table shows status and connected project counts, with lifecycle actions and expandable details per instance.
+
+The production build, four desktop tests, and Windows 10 x64 Edge 158.0.4370.61 walkthrough passed. The fixture covered an occupied port, a missing server package, a recoverable start failure, cancellation of shared-instance stop, exact instance IDs, duplicate creation prevention, and keyboard focus on return. It verified the layout at 1024 × 700, 1120 × 760, and 1440 × 900. Screenshots are in `.artifacts/database-instances/`. The walkthrough used a mocked engine. Native MySQL and integrated desktop acceptance remain open.
+
 ## Acceptance still open
 
 Run the full workspace integration suite and native desktop checks on an isolated Windows runner while candidate execution is paused on this host. Run native macOS 14.5 arm64 separately. Browser fixtures do not exercise native pickers, real runtime and database processes, fresh-target restore, or assistive technology. The supervised minimum-size pilot and release gates are pending. [Audit](DESKTOP-USABILITY-AUDIT-2026-12-08.md) · [Windows candidate](S17-2-WINDOWS.md) · [macOS candidate](S17-2-CANDIDATE.md)

@@ -1,4 +1,3 @@
-.database-layout,
 .database-entry,
 .database-review,
 .project-databases {
@@ -50,19 +49,135 @@
   width: 100%;
 }
 
-.database-review {
-  background: var(--raised);
-  padding: 16px;
+.database-fleet,
+.database-setup {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-.database-review dl {
+.database-heading {
+  margin-bottom: 16px;
+}
+
+.database-fleet .database-heading h2,
+.database-setup .database-heading h2 {
+  margin: 0;
+}
+
+.database-table {
+  min-width: 748px;
+}
+
+.database-table thead th:nth-child(1) { width: 25%; }
+.database-table thead th:nth-child(2) { width: 22%; }
+.database-table thead th:nth-child(3) { width: 17%; }
+.database-table thead th:nth-child(5) { width: 198px; }
+
+.database-table th[scope="row"] {
+  font-weight: 600;
+}
+
+.database-version {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  margin-inline-start: 4px;
+}
+
+.database-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.database-row-actions .btn {
+  height: var(--control-height);
+  white-space: nowrap;
+}
+
+.database-instance-expanded,
+.database-instance-actions {
+  background: var(--raised);
+}
+
+.database-table .database-instance-detail td {
+  padding: 0;
+}
+
+.database-instance-facts,
+.database-instance-actions {
+  padding: 12px 16px;
+}
+
+.database-instance-actions {
+  border-top: 1px solid var(--control);
+}
+
+.database-instance-detail dl,
+.database-review {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 8px 16px;
+  gap: 8px 18px;
+  margin: 0;
 }
 
+.database-instance-detail dt,
+.database-review dt {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.database-instance-detail dd,
 .database-review dd {
   margin: 0;
+}
+
+.database-table .database-instance-note p {
+  margin: 4px 0;
+}
+
+.database-fleet .database-fleet-result {
+  margin: 12px 0 0;
+}
+
+.database-setup {
+  max-width: 44rem;
+}
+
+.database-setup > h2 {
+  width: fit-content;
+  margin-bottom: 16px;
+}
+
+.database-setup-form {
+  margin: 12px 0 0;
+}
+
+.database-setup-form fieldset {
+  margin-bottom: 4px;
+}
+
+.database-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--control);
+}
+
+.database-setup-actions .primary {
+  margin-inline-start: auto;
+}
+
+.database-review {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  padding: 16px;
+  margin-bottom: 16px;
 }
 
 .database-stop-impact {

@@ -63,7 +63,7 @@ type WorkspaceProps = {
   databaseLoading: boolean;
   onDatabases: (view: Databases) => void;
   onDatabaseRefresh: () => void;
-  onManageDatabaseInstances: () => void;
+  onManageDatabaseInstances: (setup?: boolean) => void;
   onManageComponents: (role?: string) => void;
   onWebSettings: (focus: string) => void;
   siteDrafts: SiteDrafts;

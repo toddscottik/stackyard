@@ -460,6 +460,27 @@ select.input {
   background: transparent;
 }
 
+.btn.disclosure[aria-expanded] {
+  gap: 7px;
+}
+
+.btn.disclosure[aria-expanded]::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.btn.disclosure[aria-expanded="true"] {
+  background: var(--active);
+}
+
+.btn.disclosure[aria-expanded="true"]::after {
+  transform: translateY(1px) rotate(225deg);
+}
+
 .btn:disabled {
   background: var(--raised);
   color: var(--muted);
@@ -528,6 +549,37 @@ select.input {
   color: var(--muted);
   font-size: 13px;
   line-height: 18px;
+}
+
+.data-table-frame {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  overflow-x: auto;
+}
+
+.data-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+}
+
+.data-table th,
+.data-table td {
+  padding: 6px 12px;
+  overflow-wrap: anywhere;
+}
+
+.data-table thead th {
+  color: var(--muted);
+  font-size: var(--fs-small);
+  font-weight: 500;
+  padding-block: 9px;
+}
+
+.data-table tbody tr > * {
+  border-top: 1px solid var(--border);
 }
 
 .pill {
@@ -813,4 +865,28 @@ select.input {
 
 .project-lifecycle .action-review {
   max-width: 320px;
+}
+
+.confirmation-dialog {
+  box-sizing: border-box;
+  width: min(25rem, calc(100vw - 32px));
+  padding: 20px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+
+.confirmation-dialog::backdrop {
+  background: rgb(22 28 36 / 36%);
+}
+
+.confirmation-dialog h3 {
+  margin-top: 0;
+  overflow-wrap: anywhere;
+}
+
+.confirmation-dialog .row {
+  justify-content: flex-end;
+  margin: 0;
 }

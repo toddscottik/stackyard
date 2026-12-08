@@ -333,7 +333,7 @@ export function Components({ catalog, packages, desktop, inventoryReady, visible
           <td>{item.source === "existing" ? "Existing" : "Managed"}</td>
           <td>{usage}</td>
           <td className="inventory-row-action">
-            <button type="button" className="btn ghost" id={detailsButtonId} aria-expanded={expanded}
+            <button type="button" className="btn ghost disclosure" id={detailsButtonId} aria-expanded={expanded}
               aria-label={`Details for ${name} ${item.version}`} aria-controls={detailId} onClick={() => {
                 setConfirmation(null);
                 setExpandedPackage(expanded ? null : item.id);
@@ -433,8 +433,8 @@ export function Components({ catalog, packages, desktop, inventoryReady, visible
         {!desktop && <p className="empty">Connect to the engine to manage components.</p>}
         {inventoryResult && <p className="hint" role="status">{inventoryResult}</p>}
         {inventoryReady && (inventoryGroups.length ? (
-          <div className="inventory-table-frame">
-            <table className="inventory-table" aria-labelledby="component-inventory">
+          <div className="data-table-frame inventory-table-frame">
+            <table className="data-table inventory-table" aria-labelledby="component-inventory">
               <thead>
                 <tr>
                   <th scope="col">Component</th>

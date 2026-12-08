@@ -279,6 +279,10 @@ defaults. Native PostgreSQL and SQLite checks passed on Sonoma arm64.
 Stage 14.2 credential and service mapping work is next.
 [Stage 14.1 evidence](evidence/S14-DATABASES.md)
 
+### Database instances follow-up — 9 December 2026
+
+The database fleet opens on a status table with a separate instance setup and review. Projects can open setup and return with the new instance selected. The Windows browser fixture passed the registration detour, create, start, stop, and minimum-size layout checks using a mocked engine. [Desktop usability evidence](evidence/S16-UX-AUDIT-IMPLEMENTATION.md#database-instances-rework)
+
 ## Stage 14.2 coordinator handoff — 1 December 2026
 
 The project’s Databases tab now exposes deliberate credential reveal and

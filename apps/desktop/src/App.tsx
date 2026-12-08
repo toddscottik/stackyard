@@ -33,7 +33,7 @@ type Destination =
   | { section: "projects"; view: "create"; key: string }
   | ({ section: "projects"; view: "project"; id: string } & WorkspaceTarget)
   | { section: "components"; role?: string }
-  | { section: "databases" }
+  | { section: "databases"; view?: "setup" }
   | { section: "activity"; operationId?: string }
   | { section: "settings"; tab: SettingsTab; focus?: string };
 
@@ -192,6 +192,24 @@ export function App() {
   const attempt = creation.attempts.find((item) => item.key === createView?.key);
   const pendingAttempts = creation.attempts.filter((item) => item.kind === "generate" || !creation.results[item.key]?.project);
   const lastReturn = returns.at(-1);
+  const databaseSetup = section === "databases" ? destination.view === "setup"
+    : returns.some(({ destination }) => destination.section === "databases" && destination.view === "setup");
+  const databaseProjectReturn = lastReturn?.destination.section === "projects" && lastReturn.destination.view === "project";
+
+  function closeDatabaseSetup() {
+    navigate({ section: "databases" });
+    requestAnimationFrame(() => document.getElementById("database-instances")?.focus());
+  }
+
+  function useDatabaseInstance(instanceId: string) {
+    const entries = returnStack.current;
+    const source = entries.at(-1)?.destination;
+    if (current.current.section !== "databases" || source?.section !== "projects" || source.view !== "project") return false;
+    setReturns(entries.slice(0, -1));
+    navigate({ ...source, tab: "Databases", instanceId, focus: "project-database-instance" });
+    return true;
+  }
+
   function openComponents(role?: string) { detour({ section: "components", role }); }
   function openSettings(tab: SettingsTab, focus?: string) { detour({ section: "settings", tab, focus }); }
   function openActivity(operationId?: string) { detour({ section: "activity", operationId }); }
@@ -299,7 +317,7 @@ export function App() {
           databaseLoading={databases.loading}
           onDatabases={(value) => databases.update(() => value)}
           onDatabaseRefresh={databases.refresh}
-          onManageDatabaseInstances={() => detour({ section: "databases" })}
+          onManageDatabaseInstances={(setup) => detour({ section: "databases", view: setup ? "setup" : undefined })}
           onCreateProject={() => navigate({ section: "projects", view: "create", key: crypto.getRandomValues(new Uint32Array(2)).join("-") })}
           onManageComponents={openComponents}
           onWebSettings={(focus) => openSettings("Web", focus)}
@@ -337,13 +355,12 @@ export function App() {
         {enabled ? <ResourceNotice name="component catalog" resource={catalog} /> : null}
         <DatabasesScreen key={dataDir} databases={databases.error ? null : databases.value ?? null} packages={packages.value ?? []} catalog={catalog.value ?? []}
           projects={known ?? []} desktop={enabled} inventoryReady={inventoryReady} onDatabases={(value) => databases.update(() => value)}
+          setup={databaseSetup} onOpenSetup={() => navigate({ section: "databases", view: "setup" })} onCloseSetup={closeDatabaseSetup}
           onCreated={(instanceId) => {
-            const entries = returnStack.current;
-            const source = entries.at(-1)?.destination;
-            if (current.current.section !== "databases" || source?.section !== "projects" || source.view !== "project") return;
-            setReturns(entries.slice(0, -1));
-            navigate({ ...source, tab: "Databases", instanceId, focus: "project-database-instance" });
+            if (previousProfile.current !== dataDir || current.current.section !== "databases" || current.current.view !== "setup") return;
+            if (!useDatabaseInstance(instanceId)) closeDatabaseSetup();
           }}
+          onSelectInstance={databaseProjectReturn ? useDatabaseInstance : undefined}
           installOperation={(id) => activity.entries.find((entry) => entry.operation?.catalogId === id)?.id}
           onInstall={activity.startInstall} onActivity={openActivity} onRefresh={refreshPackagesAndDatabases}
           showPostgresSetup={showPostgresSetup} onManageComponents={openComponents} />

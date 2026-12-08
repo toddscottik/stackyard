@@ -51,11 +51,28 @@ function mock() {
     let pendingGeneration = null;
     const calls = [];
     const settings = { display_name: "", editor_command: "code", background_mode: "off" };
+    const databaseInstances = [];
+    const databaseBindings = [];
+    let completeDatabaseCreate;
+    let failDatabaseStart = false;
+    function databaseView(message = "") {
+        return structuredClone({ instances: databaseInstances, bindings: databaseBindings, sqlite: [], message });
+    }
     let failSetting = false;
     window.__fixture = {
         calls, projects, tasks, siteState,
         releaseGeneration: () => { const finish = pendingGeneration; pendingGeneration = null; finish?.(); },
         failNextSetting: () => { failSetting = true; },
+        finishDatabaseCreate: () => completeDatabaseCreate?.(),
+        failNextDatabaseStart: () => { failDatabaseStart = true; },
+        addStoppedInstances: () => {
+            databaseInstances.push(
+                { id: "mysql-3309", engine: "mysql", packageId: "existing-mysql", port: 3309,
+                    dataDir: "C:\\Fixture\\Stackyard\\databases\\mysql-3309", state: "stopped", pid: null },
+                { id: "postgres-5432", engine: "postgres", packageId: "unavailable-postgres", port: 5432,
+                    dataDir: "C:\\Fixture\\Stackyard\\databases\\postgres-5432", state: "stopped", pid: null },
+            );
+        },
         addReferencedPostgres: () => {
             const path = "C:\\Users\\developer\\AppData\\Local\\Stackyard\\profiles\\project-development\\packages\\postgres\\18.6";
             packages.push({ id: "managed-postgres", name: "postgres", kind: "server", source: "managed", target: "windows-x64",
@@ -118,7 +135,39 @@ function mock() {
             case "caches_status": return { managedAvailable:false, instances:[] };
             case "front_status": return { state: "stopped", sites: [], httpPort: 8090, httpsPort: 8443 };
             case "inspect_project_site": return siteState[args.projectId] ?? { revision:"1", defaultHost:"demo.localhost", site:null, services:[] };
-            case "databases_status": return { instances: [], bindings: [], sqlite: [], message: "" };
+            case "databases_status": return databaseView();
+            case "validate_component": return "8.4.10";
+            case "use_existing":
+                packages.push({ id: "existing-mysql", name: args.role, kind: "server", source: "existing", target: "windows-x64",
+                    version: "8.4.10", path: "C:\\Fixture\\MySQL", launch: args.path, removable: false });
+                return "8.4.10";
+            case "database_plan_create": {
+                if (args.port === 3306) throw "Port 3306 is already in use.";
+                const port = args.port || 3307;
+                return { packageId: args.packageId, engine: "mysql", version: "8.4.10", target: "windows-x64", port,
+                    dataDir: "C:\\Fixture\\Stackyard\\databases\\mysql-" + port, requiresDownload: false };
+            }
+            case "database_create": {
+                const approved = args.plan;
+                await new Promise((resolve) => { completeDatabaseCreate = resolve; });
+                const id = approved.engine + "-" + approved.port;
+                databaseInstances.push({ id, engine: approved.engine, packageId: approved.packageId, port: approved.port,
+                    dataDir: approved.dataDir, state: "running", pid: 4356 });
+                databaseBindings.push({ projectId: "fixture-a", connectionId: "demo", instanceId: id, engine: "mysql", host: "127.0.0.1",
+                    port: approved.port, databaseName: "demo", userName: "demo", external: false });
+                return databaseView("Created " + id);
+            }
+            case "database_start": case "database_stop": {
+                const instance = databaseInstances.find((item) => item.id === args.instanceId);
+                if (name === "database_start" && failDatabaseStart) {
+                    failDatabaseStart = false;
+                    instance.state = "failed";
+                    throw "The fixture server could not start.";
+                }
+                instance.state = name === "database_start" ? "running" : "stopped";
+                instance.pid = name === "database_start" ? 4356 : null;
+                return databaseView((name === "database_start" ? "Started " : "Stopped ") + instance.id);
+            }
             case "engine_setting": return settings[args.key] ?? null;
             case "put_setting":
                 if (args.key === "editor_command" && failSetting) { failSetting = false; throw "Could not save editor"; }
@@ -225,7 +274,7 @@ try {
         }
         throw new Error(label + ": " + (await evaluate("document.body.innerText")).slice(0, 900));
     }
-    const visible = (text) => evaluate("document.body.innerText.includes(" + JSON.stringify(text) + ")");
+    const visible = (text) => evaluate("(document.body?.innerText ?? '').includes(" + JSON.stringify(text) + ")");
     async function activate(text) {
         const probe = "() => {const node=[...document.querySelectorAll('button')].find(x=>x.offsetWidth&&!x.disabled&&x.textContent.trim()==="
           + JSON.stringify(text) + "); if(!node) return false; node.focus(); node.click(); return true}";
@@ -407,6 +456,11 @@ try {
     await set("project-sqlite-path", "    ");
     assert.equal(await evaluate("[...document.querySelectorAll('button')].find(x=>x.offsetWidth&&x.textContent.trim()==='Use SQLite file').disabled"), true);
     await activate("Manage instances");
+    await until("empty instances landing", () => visible("No managed instances"));
+    assert.ok(!(await visible("Record an existing server")));
+    await capture("database-instances-empty-1024");
+    await activate("New instance");
+    await until("database setup focus", async () => await focus() === "database-setup-heading");
     await activate("Record an existing server");
     await until("registration opens on server role", async () => await value("existing-role") === "mysql");
     await capture("registration-1024");
@@ -433,13 +487,100 @@ try {
     await until("cache endpoint controls", () => visible("Check an endpoint"));
     await capture("components-memcached-1024");
     await clickMatch("Back to Database instances");
+    await until("database registration opener restored", async () => await focus() === "record-database-server");
     await activate("Record an existing server");
     await until("registration shortcut opens Inventory", async () => await componentTab() === "Inventory");
     await until("registration focus after tab switch", async () => await focus() === "existing-role");
     assert.equal(await value("existing-role"), "mysql");
+    await set("existing-path", "C:\\Fixture\\MySQL\\bin\\mysqld.exe");
+    await activate("Validate");
+    await activate("Record existing");
     await clickMatch("Back to Database instances");
     await clickMatch("Back to Project A");
     await until("return focus", async () => await focus() === "manage-instances");
+
+    await activate("Use a managed instance");
+    await activate("Set up an instance");
+    await until("project opens instance setup", async () => await focus() === "database-setup-heading");
+    await until("recorded MySQL is available", () => evaluate("document.querySelector('#database-package option[value=existing-mysql]')?.value"));
+    await set("database-package", "existing-mysql", "change");
+    await set("database-port", "44");
+    assert.ok(await visible("Enter a port from 1024 to 65534."));
+    assert.equal(await evaluate("document.querySelector('.database-setup button[type=submit]').disabled"), true);
+    assert.equal(await count("database_plan_create"), 0);
+    await set("database-port", "3306");
+    await activate("Review instance");
+    await until("occupied database port", () => visible("Port 3306 is already in use."));
+    await set("database-port", "3307");
+    assert.ok(!(await visible("Port 3306 is already in use.")));
+    await capture("database-instance-setup-1024");
+    await activate("Review instance");
+    await until("database review focus", async () => await focus() === "database-review-heading");
+    assert.ok(await visible("Use the installed package"));
+    assert.ok(!(await visible("Server package")));
+    await capture("database-instance-review-1024");
+    await activate("Back");
+    await until("review returns to setup", async () => await focus() === "database-setup-heading");
+    assert.equal(await value("database-package"), "existing-mysql");
+    assert.equal(await value("database-port"), "3307");
+    await activate("Review instance");
+    await until("second review has the create action", () => visible("Create and start"));
+    await evaluate(`(() => {
+        const button = document.querySelector(".database-setup-actions .primary");
+        button.click();
+        button.click();
+    })()`);
+    await until("one reviewed database create pending", async () => await count("database_create") === 1);
+    assert.ok(await visible("Creating instance…"));
+    await evaluate("window.__fixture.finishDatabaseCreate()");
+    await until("new instance selected in project", async () => await value("project-database-instance") === "mysql-3307");
+    await until("focus returns to selected project instance", async () => await focus() === "project-database-instance");
+    assert.equal(await count("database_create"), 1);
+
+    await evaluate("window.__fixture.addStoppedInstances()");
+    await activate("Manage instances");
+    await until("database fleet has all three rows", () => evaluate("document.querySelectorAll('.database-table tbody th[scope=row]').length === 3"));
+    for (const [width, height] of [[1024, 700], [1120, 760], [1440, 900]]) {
+        await size(width, height);
+        await capture("database-instances-" + width);
+        assert.ok(await evaluate(`(() => {
+            const frame = document.querySelector(".database-table-frame");
+            const heading = document.getElementById("database-instances").getBoundingClientRect();
+            const create = document.getElementById("new-database-instance").getBoundingClientRect();
+            const [details, lifecycle] = [...frame.querySelectorAll(".database-row-actions button")].slice(0, 2).map(button => button.getBoundingClientRect());
+            return frame.scrollWidth === frame.clientWidth && details.top === lifecycle.top && details.right <= lifecycle.left
+                && Math.abs(heading.top + heading.bottom - create.top - create.bottom) <= 2;
+        })()`), "fleet table and actions fit at " + width);
+    }
+    await size(1024, 700);
+    assert.ok(await visible("Package missing"));
+    assert.equal(await evaluate(`document.querySelector('[aria-label="Start postgres-5432"]').disabled`), true);
+    await evaluate(`document.querySelector('[aria-label="Start postgres-5432"]').click()`);
+    assert.equal(await count("database_start"), 0);
+    await evaluate("window.__fixture.failNextDatabaseStart()");
+    await activate("Start");
+    await until("targeted start error", () => visible("The fixture server could not start."));
+    await activate("Retry start");
+    await until("second instance now running", () => evaluate(`document.querySelector('[aria-label="Stop mysql-3309"]')?.disabled === false`));
+    assert.deepEqual(await evaluate("window.__fixture.calls.filter(([name]) => name === 'database_start')"),
+        [["database_start", { instanceId: "mysql-3309" }], ["database_start", { instanceId: "mysql-3309" }]]);
+
+    await evaluate(`document.querySelector('[aria-label="Stop mysql-3307"]').click()`);
+    await until("stop confirmation is separate", () => evaluate("document.querySelector('.database-stop-dialog').open"));
+    assert.equal(await evaluate("document.activeElement.textContent.trim()"), "Cancel");
+    assert.ok(await visible("disconnects Project A"));
+    await capture("database-stop-confirmation-1024");
+    await activate("Cancel");
+    await until("cancelled stop restores focus", () => evaluate(`document.activeElement.getAttribute("aria-label") === "Stop mysql-3307"`));
+    assert.equal(await count("database_stop"), 0);
+    await activate("Stop");
+    await activate("Stop instance");
+    await until("only the chosen database stops", () => evaluate(`!!document.querySelector('[aria-label="Start mysql-3307"]') && !!document.querySelector('[aria-label="Stop mysql-3309"]')`));
+    assert.deepEqual(await evaluate("window.__fixture.calls.filter(([name]) => name === 'database_stop')"),
+        [["database_stop", { instanceId: "mysql-3307" }]]);
+    await evaluate(`document.querySelector('[aria-label="Details for mysql-3309"]').click()`);
+    await activate("Use this instance");
+    await until("selecting a running instance returns to Connections", async () => await value("project-database-instance") === "mysql-3309");
 
     await activate("All projects");
     await capture("populated-projects-1024");
@@ -614,7 +755,7 @@ try {
         await capture("components-postgres-details-" + width);
     }
     assert.deepEqual(exceptions, []);
-    console.log("PASS Components inventory and tabs, packages, project menu, creation, scoped operations, Site drafts, SQLite and settings");
+    console.log("PASS database instances, project handoffs, Components inventory and tabs, creation, packages, project menu, scoped operations, Site drafts and settings");
 
 } finally {
     if (socket?.readyState === WebSocket.OPEN && cdp) {

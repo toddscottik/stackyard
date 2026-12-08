@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useRef } from "react";
+import { ConfirmationDialog } from "../ConfirmationDialog";
 
 export function ProjectActions({ projectName, canRemove, pending, error, onRemove }: {
   projectName: string;
@@ -7,12 +8,9 @@ export function ProjectActions({ projectName, canRemove, pending, error, onRemov
   error?: string;
   onRemove: () => void;
 }) {
-  const title = useId();
-  const description = useId();
   const menu = useRef<HTMLDetailsElement>(null);
   const trigger = useRef<HTMLElement>(null);
   const confirmation = useRef<HTMLDialogElement>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
   const disabled = !canRemove || pending;
 
   useEffect(() => {
@@ -30,7 +28,6 @@ export function ProjectActions({ projectName, canRemove, pending, error, onRemov
     if (disabled || !menu.current || !confirmation.current) return;
     menu.current.open = false;
     confirmation.current.showModal();
-    cancel.current?.focus();
   }
 
   return <>
@@ -49,18 +46,9 @@ export function ProjectActions({ projectName, canRemove, pending, error, onRemov
       </div>
     </details>
 
-    <dialog ref={confirmation} className="project-removal-dialog" aria-labelledby={title} aria-describedby={description}
-      onClose={() => trigger.current?.focus()}>
-      <h3 id={title}>Remove {projectName} from Stackyard?</h3>
-      <p id={description}>Source files, secrets and database data stay on disk.</p>
-      <div className="row">
-        <button ref={cancel} type="button" className="btn" onClick={() => confirmation.current?.close()}>Cancel</button>
-        <button type="button" className="btn danger" disabled={disabled} onClick={() => {
-          confirmation.current?.close();
-          onRemove();
-        }}>Remove project</button>
-      </div>
-    </dialog>
+    <ConfirmationDialog dialogRef={confirmation} className="project-removal-dialog" disabled={disabled}
+      title={`Remove ${projectName} from Stackyard?`} description="Source files, secrets and database data stay on disk."
+      confirmLabel="Remove project" onClose={() => trigger.current?.focus()} onConfirm={onRemove} />
     {pending && <p className="hint project-action-status" role="status">Removing project…</p>}
     {error && <p className="action-error project-action-status" role="alert">{error}</p>}
   </>;
