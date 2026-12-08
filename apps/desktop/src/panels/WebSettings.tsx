@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { api, type Front, type WebChange, type WebReview } from "../api";
 import { useAction } from "../useAction";
 import { ConfirmAction } from "../ConfirmAction";
@@ -9,31 +9,34 @@ type PortPair = { http: string; https: string };
 
 function useWebReview(onFront: UpdateFront) {
   const { states, run } = useAction();
-  const [review, setReview] = useState<WebReview | null>(null);
+  const [previewed, setPreviewed] = useState<{ change: WebChange; review: WebReview } | null>(null);
   const [message, setMessage] = useState("");
   const [showError, setShowError] = useState(false);
   const action = states.change;
   function clear() {
-    setReview(null);
+    setPreviewed(null);
     setMessage("");
     setShowError(false);
   }
   function preview(change: WebChange) {
-    clear();
-    setShowError(true);
-    void run("change", async () => setReview(await api.previewWebChange(change)));
+    void run("change", async () => {
+      clear();
+      setShowError(true);
+      setPreviewed({ change, review: await api.previewWebChange(change) });
+    });
   }
-  function apply(change: WebChange, success: string, after?: () => void) {
-    if (!review) return;
+  function apply(success: string, after?: () => void) {
+    if (!previewed) return;
     setShowError(true);
     void run("change", async () => {
-      onFront(await api.applyWebChange(change, review.revision));
-      setReview(null);
+      onFront(await api.applyWebChange(previewed.change, previewed.review.revision));
+      setPreviewed(null);
       setMessage(success);
       after?.();
     });
   }
-  return { review, message, pending: action?.pending, error: showError ? action?.error : "", clear, preview, apply };
+  return { review: previewed?.review, change: previewed?.change, message,
+    pending: action?.pending, error: showError ? action?.error : "", clear, preview, apply };
 }
 
 function OperationStatus({ operation }: { operation: ReturnType<typeof useWebReview> }) {
@@ -44,9 +47,9 @@ function OperationStatus({ operation }: { operation: ReturnType<typeof useWebRev
   </>;
 }
 
-function ReviewBox({ title, children }: { title: string; children: ReactNode }) {
+function ReviewBox({ title, heading, children }: { title: string; heading?: RefObject<HTMLHeadingElement | null>; children: ReactNode }) {
   return <section className="web-review" aria-label={title}>
-    <h3>{title}</h3>
+    <h3 ref={heading} tabIndex={heading ? -1 : undefined}>{title}</h3>
     {children}
   </section>;
 }
@@ -115,7 +118,7 @@ function Ports({ front, enabled, onFront }: { front: Front | null; enabled: bool
         {review.siteCount > 0 ? " Published site URLs will change." : ""}</p>
       {!currentReview ? <p className="action-error" role="status">The current ports changed. Preview again.</p> : null}
       <button type="button" className="btn primary" disabled={busy || !currentReview}
-        onClick={() => operation.apply(change, "Ports updated.", () => {
+        onClick={() => operation.apply("Ports updated.", () => {
           setPrevious({ http: String(review.currentHttpPort), https: String(review.currentHttpsPort) });
           setDraft(null);
         })}>Apply port change</button>
@@ -124,40 +127,40 @@ function Ports({ front, enabled, onFront }: { front: Front | null; enabled: bool
   </section>;
 }
 
-function FileControls({ enabled, remove, onOperation, copy, onCopy, selected, choose, copyLabel, systemLabel, operations, pickerLabel }: {
+type FileChange = Exclude<WebChange, { kind: "ports" }>;
+
+function FileControls({ name, enabled, copy, onCopy, selected, choose, copyLabel, systemLabel,
+  pickerLabel, changePickerLabel, actions, onPreview }: {
+  name: string;
   enabled: boolean;
-  remove: boolean;
-  onOperation: (remove: boolean) => void;
   copy: boolean;
   onCopy: (copy: boolean) => void;
   selected: string | null;
   choose: () => void;
   copyLabel: string;
   systemLabel: string;
-  operations: readonly [string, string];
   pickerLabel: string;
+  changePickerLabel: string;
+  actions: readonly [string, string];
+  onPreview: (remove: boolean, button: HTMLButtonElement) => void;
 }) {
+  const cannotPreview = !enabled || (copy && !selected);
   return <>
-    <div className="web-controls">
-      <label className="field">Destination
-        <select className="input" value={copy ? "copy" : "system"}
-          disabled={!enabled} onChange={(event) => onCopy(event.target.value === "copy")}>
-          <option value="system">{systemLabel}</option>
-          <option value="copy">{copyLabel}</option>
-        </select>
-      </label>
-      <label className="field">Operation
-        <select className="input" value={remove ? "remove" : "add"}
-          disabled={!enabled} onChange={(event) => onOperation(event.target.value === "remove")}>
-          <option value="add">{operations[0]}</option>
-          <option value="remove">{operations[1]}</option>
-        </select>
-      </label>
+    <fieldset className="web-destinations" disabled={!enabled}>
+      <legend>Destination</legend>
+      <label><input type="radio" name={name} checked={!copy} onChange={() => onCopy(false)} />{systemLabel}</label>
+      <label><input type="radio" name={name} checked={copy} onChange={() => onCopy(true)} />{copyLabel}</label>
+    </fieldset>
+    {copy && <div className="web-destination">
+      <button type="button" className="btn" disabled={!enabled} onClick={choose}>{selected ? changePickerLabel : pickerLabel}</button>
+      {selected && <p className="hint mono">{selected}</p>}
+    </div>}
+    <div className="row web-actions web-file-actions">
+      <button type="button" className="btn" disabled={cannotPreview}
+        onClick={(event) => onPreview(false, event.currentTarget)}>{actions[0]}</button>
+      <button type="button" className="btn" disabled={cannotPreview}
+        onClick={(event) => onPreview(true, event.currentTarget)}>{actions[1]}</button>
     </div>
-    {copy ? <div className="web-destination">
-      <button type="button" className="btn" disabled={!enabled} onClick={choose}>{pickerLabel}</button>
-      {selected ? <p className="hint mono">{selected}</p> : null}
-    </div> : null}
   </>;
 }
 
@@ -165,14 +168,37 @@ function useFileReview(pick: () => Promise<string | null>, onFront: UpdateFront)
   const operation = useWebReview(onFront);
   const picker = useAction();
   const [copy, setCopy] = useState(false);
-  const [remove, setRemove] = useState(false);
   const [path, setPath] = useState<string | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const active = document.activeElement;
+    if (operation.review && heading.current?.getClientRects().length && (active === trigger.current || active === document.body)) {
+      heading.current.focus({ preventScroll: true });
+      heading.current.parentElement?.scrollIntoView({ block: "nearest" });
+    }
+  }, [operation.review]);
+
+  function returnFocus() {
+    const active = document.activeElement;
+    const insideReview = active === document.body || heading.current?.parentElement?.contains(active);
+    requestAnimationFrame(() => {
+      if (insideReview && (document.activeElement === active || document.activeElement === document.body)
+        && trigger.current?.getClientRects().length) trigger.current.focus();
+    });
+  }
+
   return {
-    operation, copy, remove, path,
+    operation, copy, path, heading,
+    preview: (change: FileChange, button: HTMLButtonElement) => {
+      trigger.current = button;
+      operation.preview(change);
+    },
+    close: () => { operation.clear(); returnFocus(); },
+    apply: (success: string) => operation.apply(success, returnFocus),
     controls: {
-      copy, remove, selected: path,
+      copy, selected: path,
       onCopy: (value: boolean) => { setCopy(value); operation.clear(); },
-      onOperation: (value: boolean) => { setRemove(value); operation.clear(); },
       choose: () => void picker.run("pick", async () => {
         const chosen = await pick();
         if (chosen) {
@@ -188,35 +214,39 @@ function useFileReview(pick: () => Promise<string | null>, onFront: UpdateFront)
 
 function Hosts({ enabled, onFront }: { enabled: boolean; onFront: UpdateFront }) {
   const file = useFileReview(api.pickHostsFile, onFront);
-  const change: WebChange = { kind: "hosts", path: file.copy ? file.path : null, remove: file.remove };
+  const requested = file.operation.change;
+  const remove = requested?.kind === "hosts" && requested.remove;
   const detail = file.operation.review?.detail;
   const review = detail?.kind === "hosts" ? detail : null;
   const changes = Boolean(review && (review.added.length > 0 || review.removed.length > 0));
 
   return <section className="web-file" aria-labelledby="web-hosts-heading">
     <h2 id="web-hosts-heading">Hosts entries</h2>
-    <p className="hint">Map published names that need a hosts entry to 127.0.0.1.</p>
-    <FileControls {...file.controls} enabled={enabled && !file.busy} systemLabel="System hosts file"
-      copyLabel="Hosts file copy" operations={["Sync site names", "Remove entries"]} pickerLabel="Choose file…" />
-    <button type="button" className="btn" disabled={!enabled || file.busy || (file.copy && !file.path)}
-      onClick={() => file.operation.preview(change)}>Preview hosts entries</button>
-    {file.pickerError ? <p className="action-error" role="alert">{file.pickerError}</p> : null}
-    {review ? <ReviewBox title="Hosts preview">
+    <p className="hint">Map published hostnames to 127.0.0.1.</p>
+    <FileControls {...file.controls} name="hosts-destination" enabled={enabled && !file.busy} systemLabel="System hosts file"
+      copyLabel="Hosts file copy" actions={["Preview sync", "Preview removal"]} pickerLabel="Choose file…" changePickerLabel="Change file…"
+      onPreview={(remove, button) => file.preview({ kind: "hosts", path: file.copy ? file.path : null, remove }, button)} />
+    {file.pickerError && <p className="action-error" role="alert">{file.pickerError}</p>}
+    {review && <ReviewBox title={remove ? "Hosts entries to remove" : "Hosts entries to sync"} heading={file.heading}>
       <p className="mono path">{review.path}</p>
       {review.conflicts.length ? <p className="action-error">Existing non-loopback entries were kept for {review.conflicts.join(", ")}.</p> : null}
       {review.removed.length ? <><p>Remove these lines</p><pre>{review.removed.join("\n")}</pre></> : null}
       {review.added.length ? <><p>Add these lines</p><pre>{review.added.join("\n")}</pre></> : null}
-      {!changes ? <p>No hosts changes needed.</p> : review.system ? <p>Open this file in an editor with system permission and apply the lines above. To undo the mappings, choose “Remove entries” and preview the Stackyard lines to remove.</p> :
-        <button type="button" className="btn primary" disabled={!enabled || file.busy}
-          onClick={() => file.operation.apply(change, "Hosts file updated.")}>Apply to hosts copy</button>}
-    </ReviewBox> : null}
+      {!changes ? <p>No hosts changes needed.</p>
+        : review.system && <p>Apply the lines above in an editor with permission to modify the system hosts file.</p>}
+      <div className="row web-actions">
+        {changes && !review.system && <button type="button" className="btn primary" disabled={!enabled || file.busy}
+          onClick={() => file.apply("Hosts file updated.")}>Apply to hosts copy</button>}
+        <button type="button" className="btn ghost" disabled={file.busy} onClick={file.close}>Close preview</button>
+      </div>
+    </ReviewBox>}
     <OperationStatus operation={file.operation} />
   </section>;
 }
 
 function Certificate({ enabled, onFront }: { enabled: boolean; onFront: UpdateFront }) {
   const file = useFileReview(api.pickCertificateDirectory, onFront);
-  const change: WebChange = { kind: "certificate", directory: file.copy ? file.path : null, remove: file.remove };
+
   const detail = file.operation.review?.detail;
   const review = detail?.kind === "certificate" ? detail : null;
   const windows = /Windows/i.test(navigator.userAgent);
@@ -227,26 +257,23 @@ function Certificate({ enabled, onFront }: { enabled: boolean; onFront: UpdateFr
 
   return <section className="web-file" aria-labelledby="web-certificate-heading">
     <h2 id="web-certificate-heading">Local HTTPS certificate</h2>
-    <p className="hint">Trust the Stackyard CA for your user, or copy the public certificate to a test folder.</p>
-    <FileControls {...file.controls} enabled={enabled && !file.busy} systemLabel="User trust store"
-      copyLabel="Test folder" operations={["Install certificate", "Remove certificate"]} pickerLabel="Choose folder…" />
-    <button type="button" className="btn" disabled={!enabled || file.busy || (file.copy && !file.path)}
-      onClick={() => file.operation.preview(change)}>Preview certificate</button>
-    {file.pickerError ? <p className="action-error" role="alert">{file.pickerError}</p> : null}
-    {review ? <ReviewBox title={review.remove ? "Certificate removal preview" : "Certificate installation preview"}>
+    <p className="hint">Trust the Stackyard CA or copy it for testing.</p>
+    <FileControls {...file.controls} name="certificate-destination" enabled={enabled && !file.busy} systemLabel="User trust store"
+      copyLabel="Test folder" actions={file.copy ? ["Preview copy", "Preview copy removal"] : ["Review trust setup", "Review trust removal"]}
+      pickerLabel="Choose folder…" changePickerLabel="Change folder…"
+      onPreview={(remove, button) => file.preview({ kind: "certificate", directory: file.copy ? file.path : null, remove }, button)} />
+    {file.pickerError && <p className="action-error" role="alert">{file.pickerError}</p>}
+    {review && <ReviewBox heading={file.heading} title={review.directory
+      ? review.remove ? "Certificate copy removal" : "Certificate copy preview"
+      : review.remove ? "Remove certificate trust" : "Set up certificate trust"}>
       <p>Public certificate</p>
       <p className="path mono">{review.caPath}</p>
       <p>{identity}</p>
       <p className="path mono">{fingerprint}</p>
       {review.directory ? <>
         <p>Folder copies are for testing. Browser trust is managed in the operating system.</p>
-        {review.changedFiles.length ? <>
-          <pre>{review.changedFiles.join("\n")}</pre>
-          <button type="button" className="btn primary" disabled={!enabled || file.busy}
-            onClick={() => file.operation.apply(change, review.remove ? "Certificate copy removed." : "Certificate copied.")}>
-            {review.remove ? "Remove certificate copy" : "Copy certificate"}
-          </button>
-        </> : <p>{review.remove ? "There is no Stackyard certificate copy in this folder." : "This folder already has the verified Stackyard copy."}</p>}
+        {review.changedFiles.length ? <pre>{review.changedFiles.join("\n")}</pre>
+          : <p>{review.remove ? "There is no Stackyard certificate copy in this folder." : "This folder already has the verified Stackyard copy."}</p>}
       </> : <>
         <p>Open {manager} and select {store}.</p>
         {review.remove
@@ -255,7 +282,14 @@ function Certificate({ enabled, onFront }: { enabled: boolean; onFront: UpdateFr
             ? <p>Inspect the public certificate and verify its thumbprint before importing it into this store.</p>
             : <p>Import the public certificate above and open it. Verify the SHA-256 fingerprint, then set Secure Sockets Layer (SSL) to Always Trust.</p>}
       </>}
-    </ReviewBox> : null}
+      <div className="row web-actions">
+        {review.directory && review.changedFiles.length > 0 && <button type="button" className="btn primary" disabled={!enabled || file.busy}
+          onClick={() => file.apply(review.remove ? "Certificate copy removed." : "Certificate copied.")}>
+          {review.remove ? "Remove certificate copy" : "Copy certificate"}
+        </button>}
+        <button type="button" className="btn ghost" disabled={file.busy} onClick={file.close}>Close preview</button>
+      </div>
+    </ReviewBox>}
     <OperationStatus operation={file.operation} />
   </section>;
 }

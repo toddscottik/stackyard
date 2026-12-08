@@ -53,6 +53,12 @@ The shared Database instances page opens on the instance table. New instance ope
 
 The production build, four desktop tests, and Windows 10 x64 Edge 158.0.4370.61 walkthrough passed. The fixture covered an occupied port, a missing server package, a recoverable start failure, cancellation of shared-instance stop, exact instance IDs, duplicate creation prevention, and keyboard focus on return. It verified the layout at 1024 × 700, 1120 × 760, and 1440 × 900. Screenshots are in `.artifacts/database-instances/`. The walkthrough used a mocked engine. Native MySQL and integrated desktop acceptance remain open.
 
+## Settings web actions
+
+Hosts entries and Local HTTPS certificate show their actions as buttons. Radio options show the selected destination, and file or folder previews become available after a destination is chosen. A file-copy apply submits the exact change and revision returned by preview. System hosts and certificate trust continue to show manual instructions.
+
+The Windows 10 x64 Edge walkthrough used mocked commands. It checked the direct action payloads, keyboard destination changes, focus on preview and close, a cancelled picker, and invalidation on a destination change. It verified that system workflows issued no apply calls, a copy apply used the selected action and matching revision, and the port preview still applied. The production build and four desktop tests passed. Captures at 1024 × 700, 1120 × 760, and 1440 × 900 are in `.artifacts/settings-web-actions/`.
+
 ## Acceptance still open
 
 Run the full workspace integration suite and native desktop checks on an isolated Windows runner while candidate execution is paused on this host. Run native macOS 14.5 arm64 separately. Browser fixtures do not exercise native pickers, real runtime and database processes, fresh-target restore, or assistive technology. The supervised minimum-size pilot and release gates are pending. [Audit](DESKTOP-USABILITY-AUDIT-2026-12-08.md) · [Windows candidate](S17-2-WINDOWS.md) · [macOS candidate](S17-2-CANDIDATE.md)

@@ -52,8 +52,7 @@
 }
 
 .web-port-grid,
-.web-files,
-.web-controls {
+.web-files {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
@@ -90,13 +89,50 @@
   line-height: 26px;
 }
 
-.web-file .field,
 .web-port .field {
   min-width: 0;
 }
 
-.web-controls {
-  gap: 8px;
+.web-destinations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.web-destinations legend {
+  margin-bottom: 4px;
+  padding: 0;
+  font-size: var(--fs-small);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.web-destinations label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.web-destinations:disabled label {
+  cursor: default;
+  color: var(--muted);
+}
+
+.web-destinations input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.web-file-actions {
+  width: 100%;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
 }
 
 .web-destination {
@@ -159,11 +195,5 @@
   .web-settings .btn,
   .web-settings .input {
     min-height: 44px;
-  }
-}
-
-@media (max-width: 360px) {
-  .web-controls {
-    grid-template-columns: minmax(0, 1fr);
   }
 }

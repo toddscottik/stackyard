@@ -58,6 +58,9 @@ function mock() {
     function databaseView(message = "") {
         return structuredClone({ instances: databaseInstances, bindings: databaseBindings, sqlite: [], message });
     }
+    const webReviews = new Map();
+    const front = { state: "stopped", sites: [], httpPort: 8090, httpsPort: 8443 };
+    let cancelledHostsPick = false;
     let failSetting = false;
     window.__fixture = {
         calls, projects, tasks, siteState,
@@ -133,7 +136,32 @@ function mock() {
             case "list_package_uses": return uses;
             case "list_updates": case "list_database_mappings": return [];
             case "caches_status": return { managedAvailable:false, instances:[] };
-            case "front_status": return { state: "stopped", sites: [], httpPort: 8090, httpsPort: 8443 };
+            case "front_status": return { ...front };
+            case "pick_hosts_file":
+                if (!cancelledHostsPick) { cancelledHostsPick = true; return null; }
+                return "C:\\Fixture\\hosts-copy";
+            case "pick_certificate_directory": return "C:\\Fixture\\certificate-test";
+            case "preview_web_change": {
+                const { change } = args;
+                const revision = "review-" + (webReviews.size + 1);
+                webReviews.set(revision, structuredClone(change));
+                if (change.kind === "ports") return { revision, detail: { ...change, currentHttpPort: front.httpPort,
+                    currentHttpsPort: front.httpsPort, siteCount: 0, reload: false } };
+                if (change.kind === "hosts") return { revision, detail: { kind: change.kind, path: change.path ?? "C:\\Fixture\\system-hosts",
+                    system: !change.path, added: change.remove ? [] : ["127.0.0.1 demo.test"], removed: change.remove ? ["127.0.0.1 demo.test"] : [],
+                    conflicts: [] } };
+                return { revision, detail: { ...change, caPath: "C:\\Fixture\\ca.pem", sha256: "ab".repeat(32),
+                    thumbprint: "CD".repeat(20), changedFiles: change.directory ? ["stackyard-ca.pem"] : [] } };
+            }
+            case "apply_web_change": {
+                const { change, revision } = args;
+                if (JSON.stringify(webReviews.get(revision)) !== JSON.stringify(change)) throw "Apply must use the reviewed action";
+                if (change.kind === "hosts" && !change.path || change.kind === "certificate" && !change.directory) {
+                    throw "System changes use manual instructions";
+                }
+                if (change.kind === "ports") Object.assign(front, { httpPort: change.httpPort, httpsPort: change.httpsPort });
+                return { ...front };
+            }
             case "inspect_project_site": return siteState[args.projectId] ?? { revision:"1", defaultHost:"demo.localhost", site:null, services:[] };
             case "databases_status": return databaseView();
             case "validate_component": return "8.4.10";
@@ -616,6 +644,97 @@ try {
     assert.equal(await count("put_setting"), 3);
     await set("display-name", "New draft");
     assert.ok(!(await visible("Saved")));
+    await goTab("Web");
+    await until("active Apache ports shown", async () => await value("front-port-http") === "8090");
+    assert.equal(await evaluate("document.querySelectorAll('.web-file select').length"), 0);
+    for (const [width, height] of [[1440, 900], [1120, 760], [1024, 700]]) {
+        await size(width, height);
+        assert.ok(await evaluate(`[...document.querySelectorAll(".web-file")].every(panel => {
+            const actions = [...panel.querySelectorAll(".web-file-actions button")].map(button => button.getBoundingClientRect());
+            const boundary = panel.getBoundingClientRect();
+            return actions.length === 2 && actions[0].top === actions[1].top && actions[1].right <= boundary.right;
+        })`), "web actions share a visible row at " + width);
+        assert.ok(await evaluate(`(() => {
+            const [hosts, certificate] = [...document.querySelectorAll(".web-file")].map(panel => panel.getBoundingClientRect());
+            const [sync, trust] = [...document.querySelectorAll(".web-file-actions")].map(row => row.getBoundingClientRect());
+            return hosts.top !== certificate.top || Math.abs(sync.top - trust.top) <= 1;
+        })()`), "adjacent settings action rows align at " + width);
+        await capture("settings-web-actions-" + width);
+    }
+
+    await activate("Preview sync");
+    await until("manual hosts sync", () => visible("Apply the lines above in an editor"));
+    await until("hosts review focused", () => evaluate("document.activeElement.textContent === 'Hosts entries to sync'"));
+    assert.ok(!(await visible("Apply to hosts copy")));
+    await activate("Close preview");
+    await until("hosts review trigger restored", () => evaluate("document.activeElement.textContent === 'Preview sync'"));
+    await activate("Preview removal");
+    await until("manual hosts removal", () => visible("Hosts entries to remove"));
+    assert.ok(!(await visible("Apply to hosts copy")));
+
+    await evaluate(`document.querySelector('input[name="hosts-destination"]').focus()`);
+    for (const type of ["keyDown", "keyUp"]) {
+        await cdp("Input.dispatchKeyEvent", { type, key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 });
+    }
+    await until("changing destination invalidates prior review", async () => await visible("Choose file…") && !(await visible("Hosts entries to remove")));
+    assert.ok(await evaluate(`[...document.querySelectorAll('[aria-labelledby="web-hosts-heading"] .web-file-actions button')].every(button => button.disabled)`));
+    await activate("Choose file…");
+    await until("cancelled file picker returned", () => evaluate(`[...document.querySelectorAll("button")].some(button => button.textContent === "Choose file…" && !button.disabled)`));
+    assert.equal(await count("preview_web_change"), 2);
+    await activate("Choose file…");
+    await until("hosts copy selected", () => visible("Change file…"));
+    await activate("Preview sync");
+    await until("hosts copy review available", () => visible("Apply to hosts copy"));
+    await activate("Preview removal");
+    await until("hosts removal replaced sync preview", () => visible("Hosts entries to remove"));
+    await until("entire hosts review in minimum viewport", () => evaluate(`(() => {
+        const review = document.querySelector("[aria-label='Hosts entries to remove']").getBoundingClientRect();
+        return review.top >= 0 && review.bottom <= innerHeight;
+    })()`));
+    await capture("settings-hosts-copy-review-1024");
+    await activate("Apply to hosts copy");
+    await until("hosts copy update confirmed", () => visible("Hosts file updated."));
+
+    await activate("Review trust setup");
+    await until("certificate manual trust setup", () => visible("Set up certificate trust"));
+    assert.ok(!(await visible("Copy certificate")));
+    await activate("Review trust removal");
+    await until("certificate manual trust removal", () => visible("Remove certificate trust"));
+    assert.ok(!(await visible("Remove certificate copy")));
+    assert.equal(await count("apply_web_change"), 1);
+    await evaluate(`document.querySelectorAll('input[name="certificate-destination"]')[1].click()`);
+    assert.ok(!(await visible("Remove certificate trust")));
+    await activate("Choose folder…");
+    await until("certificate folder selected", () => visible("Change folder…"));
+    await activate("Preview copy");
+    await until("certificate copy review", () => visible("Copy certificate"));
+    await activate("Copy certificate");
+    await until("certificate copy added", () => visible("Certificate copied."));
+    await activate("Preview copy removal");
+    await until("certificate copy removal review", () => visible("Remove certificate copy"));
+    await activate("Remove certificate copy");
+    await until("certificate copy removed", () => visible("Certificate copy removed."));
+
+    await set("front-port-http", "8091");
+    await activate("Preview port change");
+    await until("port review stays available", () => visible("Apply port change"));
+    await activate("Apply port change");
+    await until("port change applied", () => visible("Ports updated."));
+    assert.deepEqual(await evaluate(`window.__fixture.calls.filter(([name]) => name === "preview_web_change").map(([, args]) => args.change)`), [
+        { kind: "hosts", path: null, remove: false },
+        { kind: "hosts", path: null, remove: true },
+        { kind: "hosts", path: "C:\\Fixture\\hosts-copy", remove: false },
+        { kind: "hosts", path: "C:\\Fixture\\hosts-copy", remove: true },
+        { kind: "certificate", directory: null, remove: false },
+        { kind: "certificate", directory: null, remove: true },
+        { kind: "certificate", directory: "C:\\Fixture\\certificate-test", remove: false },
+        { kind: "certificate", directory: "C:\\Fixture\\certificate-test", remove: true },
+        { kind: "ports", httpPort: 8091, httpsPort: 8443 },
+    ]);
+    assert.deepEqual(await evaluate(`window.__fixture.calls.filter(([name]) => name === "apply_web_change").map(([, args]) => args.revision)`),
+        ["review-4", "review-7", "review-8", "review-9"]);
+    await size(1440, 900);
+
     await activate("Projects");
     await activate("All projects");
     await capture("populated-projects-1440");
@@ -755,7 +874,7 @@ try {
         await capture("components-postgres-details-" + width);
     }
     assert.deepEqual(exceptions, []);
-    console.log("PASS database instances, project handoffs, Components inventory and tabs, creation, packages, project menu, scoped operations, Site drafts and settings");
+    console.log("PASS Settings web actions, database instances, project handoffs, Components, creation, packages, project menu, scoped operations and Site drafts");
 
 } finally {
     if (socket?.readyState === WebSocket.OPEN && cdp) {

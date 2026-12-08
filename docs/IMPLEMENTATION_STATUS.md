@@ -310,6 +310,10 @@ The Site tab edits and saves a route independently of the published route. Publi
 
 Settings → Web previews ports, system hosts entries, and the public HTTPS certificate. Stackyard applies reviewed port changes and file-copy edits. System hosts and current-user certificate trust use the operating system’s own controls. [Stage 15.2 evidence](evidence/S15-WEB.md)
 
+### Web settings actions follow-up — 9 December 2026
+
+Hosts and certificate settings now expose preview actions as buttons and destinations as visible options. The Windows browser fixture confirmed that direct actions submit the intended change and preserve the manual system workflows. [Desktop usability evidence](evidence/S16-UX-AUDIT-IMPLEMENTATION.md#settings-web-actions)
+
 ## Stage 15.3 coordinator handoff — 1 December 2026
 
 The Overview opens the folder, editor or terminal for a selected scope or the project root. Logs opens the engine-owned project log folder. Native macOS fixtures exercised the zsh launcher, selected Node and Python environments, and a configured editor executable. [Stage 15.3 evidence](evidence/S15-ACTIONS.md)
