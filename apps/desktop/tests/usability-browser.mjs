@@ -34,9 +34,16 @@ function mock() {
     const status = { pid: 7354, dataDir: "C:\\Fixture\\Stackyard", apiVersion: 1, schemaVersion: 12, lastEvent: null };
     const scope = { id: "app", directory: ".", runtime: "python", manager: "pip", managerDetail: "pip from requirements.txt", selections: [] };
     const php = { ...scope, id: "php-api", runtime: "php", manager: "composer" };
+    const nodePath = "C:\\Users\\developer\\AppData\\Local\\Stackyard\\profiles\\product-development\\packages\\node\\24.22.2";
     const packages = [
+        { id: "managed-node", name: "node", kind: "runtime", source: "managed", target: "windows-x64", version: "24.22.2",
+            path: nodePath, launch: nodePath + "\\node-v24.22.2-win-x64\\bin\\node.exe", removable: true },
         { id: "existing-python", name: "python", kind: "runtime", source: "existing", target: "windows-x64", version: "3.12.16", path: "C:\\Tools\\Python", launch: "C:\\Tools\\Python\\python.exe" },
+        { id: "managed-php", name: "php", kind: "runtime", source: "managed", target: "windows-x64", version: "8.4.20",
+            path: "C:\\Fixture\\PHP", launch: "C:\\Fixture\\PHP\\php.exe", removable: true },
     ];
+    const catalog = [{ id: "catalog-pnpm", name: "pnpm", kind: "tool", target: "windows-x64", version: "10.34.0" }];
+    const uses = [{ projectId: "default", scopeId: null, role: "php", packageId: "managed-php" }];
     const projects = JSON.parse(sessionStorage.getItem("projects") || "{}");
     const tasks = [];
     const siteState = {};
@@ -49,6 +56,15 @@ function mock() {
         calls, projects, tasks, siteState,
         releaseGeneration: () => { const finish = pendingGeneration; pendingGeneration = null; finish?.(); },
         failNextSetting: () => { failSetting = true; },
+        addReferencedPostgres: () => {
+            const path = "C:\\Users\\developer\\AppData\\Local\\Stackyard\\profiles\\project-development\\packages\\postgres\\18.6";
+            packages.push({ id: "managed-postgres", name: "postgres", kind: "server", source: "managed", target: "windows-x64",
+                version: "18.6", path, launch: path + "\\pgsql\\bin\\postgres.exe", removable: true });
+            uses.push(
+                { projectId: "default", scopeId: null, role: "postgres", packageId: "managed-postgres" },
+                { projectId: "postgres-15432", scopeId: null, role: "database instance", packageId: "managed-postgres" },
+            );
+        },
     };
     function task(label, message, ownership) {
         const value = { id: "task-" + (tasks.length + 1), label, message, state: "running", ...ownership };
@@ -73,7 +89,15 @@ function mock() {
                 delete projects[args.projectId];
                 sessionStorage.setItem("projects", JSON.stringify(projects));
                 return null;
-            case "list_packages": return packages;
+            case "list_packages": return structuredClone(packages);
+            case "remove_package": {
+                const index = packages.findIndex((item) => item.id === args.packageId);
+                if (index < 0 || !packages[index].removable || uses.some((use) => use.packageId === args.packageId)) {
+                    throw "Package cannot be removed";
+                }
+                packages.splice(index, 1);
+                return null;
+            }
             case "select_scope_package": {
                 const project = projects[args.projectId];
                 project.scopes = project.scopes.map((item) => item.id === args.scopeId
@@ -82,7 +106,15 @@ function mock() {
                 sessionStorage.setItem("projects", JSON.stringify(projects));
                 return structuredClone(project);
             }
-            case "list_catalog": case "list_package_uses": case "list_updates": case "list_database_mappings": return [];
+            case "select_package": {
+                const item = packages.find((entry) => entry.id === args.packageId);
+                if (!item || args.projectId !== "default") throw "Invalid global selection";
+                uses.push({ projectId: args.projectId, scopeId: null, role: item.name, packageId: item.id });
+                return null;
+            }
+            case "list_catalog": return catalog;
+            case "list_package_uses": return uses;
+            case "list_updates": case "list_database_mappings": return [];
             case "caches_status": return { managedAvailable:false, instances:[] };
             case "front_status": return { state: "stopped", sites: [], httpPort: 8090, httpsPort: 8443 };
             case "inspect_project_site": return siteState[args.projectId] ?? { revision:"1", defaultHost:"demo.localhost", site:null, services:[] };
@@ -233,6 +265,19 @@ try {
         return Math.abs(textBottom(label) - textBottom(action));
     })()`);
 
+    async function checkSummaryHover(selector) {
+        const expression = `document.querySelector(${JSON.stringify(selector)})`;
+        const point = await evaluate(`(() => {
+            const summary = ${expression};
+            summary.scrollIntoView({ block: "nearest" });
+            const rect = summary.getBoundingClientRect();
+            return { x: rect.left + 20, y: rect.top + rect.height / 2 };
+        })()`);
+        assert.equal(await evaluate(`getComputedStyle(${expression}).cursor`), "pointer");
+        await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+        await until(selector + " hover feedback", () => evaluate(`getComputedStyle(${expression}).textDecorationLine === "underline"`));
+    }
+
     await cdp("Runtime.enable");
     await size(1024, 700);
     await until("empty directory", () => visible("No projects yet"));
@@ -356,6 +401,8 @@ try {
 
     await goTab("Project databases");
     await capture("project-databases-1024");
+    await checkSummaryHover(".project-database-transfers > summary");
+    await capture("disclosure-hover-1024");
     await activate("Use SQLite");
     await set("project-sqlite-path", "    ");
     assert.equal(await evaluate("[...document.querySelectorAll('button')].find(x=>x.offsetWidth&&x.textContent.trim()==='Use SQLite file').disabled"), true);
@@ -363,6 +410,33 @@ try {
     await activate("Record an existing server");
     await until("registration opens on server role", async () => await value("existing-role") === "mysql");
     await capture("registration-1024");
+    const componentTab = () => evaluate("document.querySelector('[aria-label=\"Components sections\"] [aria-selected=true]').textContent");
+    assert.equal(await componentTab(), "Inventory");
+    assert.equal(await count("caches_status"), 0, "Inventory should leave cache polling paused");
+    await evaluate("document.getElementById('components-tab-Inventory').focus()");
+    for (const type of ["keyDown", "keyUp"]) {
+        await cdp("Input.dispatchKeyEvent", { type, key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 });
+    }
+    await until("Updates active from keyboard", async () => await componentTab() === "Updates");
+    assert.equal(await focus(), "components-tab-Updates");
+    assert.equal(await evaluate("document.getElementById('components-panel-Inventory').hidden"), true);
+    await activate("Check updates");
+    await until("updates result", () => visible("No updates in the bundled catalog."));
+    await capture("components-updates-1024");
+    await evaluate("document.getElementById('components-tab-Updates').focus()");
+    for (const type of ["keyDown", "keyUp"]) {
+        await cdp("Input.dispatchKeyEvent", { type, key: "End", code: "End", windowsVirtualKeyCode: 35 });
+    }
+    await until("Memcached active from keyboard", async () => await componentTab() === "Memcached");
+    assert.equal(await focus(), "components-tab-Memcached");
+    await until("cache tab loads status", async () => await count("caches_status") > 0);
+    await until("cache endpoint controls", () => visible("Check an endpoint"));
+    await capture("components-memcached-1024");
+    await clickMatch("Back to Database instances");
+    await activate("Record an existing server");
+    await until("registration shortcut opens Inventory", async () => await componentTab() === "Inventory");
+    await until("registration focus after tab switch", async () => await focus() === "existing-role");
+    assert.equal(await value("existing-role"), "mysql");
     await clickMatch("Back to Database instances");
     await clickMatch("Back to Project A");
     await until("return focus", async () => await focus() === "manage-instances");
@@ -433,8 +507,114 @@ try {
         [["forget_project", { projectId: "fixture-a" }]]);
     assert.ok(await visible("Project B"));
     assert.ok(!(await visible("Project A")));
+    await activate("Components");
+    await goTab("Inventory");
+    await until("components inventory visible", () => visible("Component inventory"));
+    if (await evaluate("!document.getElementById('existing-registration').hidden")) {
+        await activate("Add existing component");
+    }
+    assert.ok(await evaluate(`(() => {
+        const panel = document.getElementById("components-panel-Inventory");
+        return panel.getBoundingClientRect().width === panel.parentElement.getBoundingClientRect().width;
+    })()`), "Inventory must occupy the full Components width");
+    assert.ok(!(await visible("Component updates")));
+    assert.ok(await evaluate(`(() => {
+        const panel = document.getElementById("components-panel-Inventory");
+        const heading = panel.querySelector("h2").getBoundingClientRect();
+        const button = panel.querySelector("button").getBoundingClientRect();
+        return Math.abs((heading.top + heading.bottom) - (button.top + button.bottom)) <= 2;
+    })()`), "inventory heading and actions must align");
+    await until("populated component table", () => visible("Global default"));
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll(".inventory-table thead th")].map(cell => cell.textContent || cell.ariaLabel)`),
+        ["Component", "Version", "Source", "Usage", "Actions"]);
+    assert.equal(await evaluate("document.querySelectorAll('.inventory-table th[scope=row]').length"), 4);
+    assert.ok(!(await visible("Set as global default")));
+    assert.ok(!(await visible("node.exe")));
+    await capture("components-inventory-1440");
+
+    const nodeToggle = "inventory-detail-managed-node-toggle";
+    await evaluate(`document.getElementById(${JSON.stringify(nodeToggle)}).focus()`);
+    for (const type of ["keyDown", "keyUp"]) {
+        await cdp("Input.dispatchKeyEvent", { type, key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+    }
+    await until("Node details opened by keyboard", () => visible("node.exe"));
+    assert.equal(await focus(), nodeToggle);
+    assert.equal(await evaluate(`document.getElementById(${JSON.stringify(nodeToggle)}).getAttribute("aria-expanded")`), "true");
+    await capture("components-details-1440");
+
+    for (const [width, height] of [[1120, 760], [1024, 700]]) {
+        await size(width, height);
+        assert.ok(await evaluate(`(() => {
+            const frame = document.querySelector(".inventory-table-frame");
+            const detail = document.getElementById("inventory-detail-managed-node");
+            const defaultButton = detail.querySelector("[id$='-default']").getBoundingClientRect();
+            const removeButton = detail.querySelector("[id$='-remove']").getBoundingClientRect();
+            const path = detail.querySelector("dd:last-child");
+            return frame.scrollWidth === frame.clientWidth && path.scrollWidth === path.clientWidth
+                && defaultButton.top === removeButton.top && defaultButton.right <= removeButton.left
+                && removeButton.bottom <= innerHeight;
+        })()`), "expanded paths and aligned management actions fit at " + width);
+        await capture("components-details-" + width);
+    }
+
+    await activate("Remove");
+    await until("component removal focuses Cancel", () => evaluate("document.activeElement.textContent.trim() === 'Cancel'"));
+    await capture("components-removal-1024");
+    await activate("Cancel");
+    await until("component removal restores focus", async () => await focus() === "inventory-detail-managed-node-remove");
+    assert.equal(await count("remove_package"), 0);
+    await evaluate("document.getElementById('inventory-detail-managed-php-toggle').click()");
+    assert.ok(await evaluate("document.getElementById('inventory-detail-managed-node').hidden"));
+    assert.ok(await visible("Change the selections or instances using this version"));
+    assert.ok(!(await visible("Set as global default")));
+    assert.ok(!(await visible("Confirm removal")));
+    await evaluate("document.getElementById('inventory-detail-managed-node-toggle').click()");
+    await activate("Remove");
+    await activate("Confirm removal");
+    await until("removed component disappears", () => evaluate("!document.getElementById('inventory-detail-managed-node-toggle')"));
+    await until("confirmed removal restores focus", async () => await focus() === "component-inventory");
+    assert.deepEqual(await evaluate("window.__fixture.calls.filter(([name]) => name === 'remove_package')"),
+        [["remove_package", { packageId: "managed-node" }]]);
+    await evaluate("document.getElementById('inventory-detail-existing-python-toggle').click()");
+    await activate("Set as global default");
+    await evaluate("window.__fixture.addReferencedPostgres()");
+    await activate("Confirm default");
+    await until("global default shown on selected row", () => evaluate(`
+        document.getElementById("inventory-detail-existing-python-toggle").closest("tr").cells[3].textContent === "Global default"
+    `));
+    assert.deepEqual(await evaluate("window.__fixture.calls.filter(([name]) => name === 'select_package')"),
+        [["select_package", { projectId: "default", packageId: "existing-python" }]]);
+    await until("referenced PostgreSQL is in inventory", () => visible("PostgreSQL"));
+    await evaluate(`(() => {
+        const toggle = document.getElementById("inventory-detail-managed-postgres-toggle");
+        toggle.focus();
+        toggle.click();
+    })()`);
+    assert.ok(await visible("Global default · 1 reference"));
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll("#inventory-detail-managed-postgres h3")].map(heading => heading.textContent)`),
+        ["Installation", "Used by", "Management"]);
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll("#inventory-detail-managed-postgres li")].map(reference => reference.textContent)`),
+        ["Global default · PostgreSQL", "Database instance postgres-15432"]);
+    assert.ok(!(await visible("Set as global default")));
+    assert.ok(await visible("Change the selections or instances using this version"));
+    for (const [width, height] of [[1440, 900], [1120, 760], [1024, 700]]) {
+        await size(width, height);
+        assert.ok(await evaluate(`(() => {
+            const detail = document.getElementById("inventory-detail-managed-postgres");
+            detail.scrollIntoView({ block: "nearest" });
+            const sections = [...detail.querySelectorAll(".inventory-detail-section")];
+            const path = detail.querySelector("dd:last-child");
+            const executable = document.createRange();
+            executable.selectNodeContents(path.lastChild);
+            return sections.slice(1).every(section => getComputedStyle(section).borderTopWidth === "1px")
+                && Number(getComputedStyle(detail.querySelector("h3")).fontWeight) > Number(getComputedStyle(path).fontWeight)
+                && path.lastChild.textContent === "postgres.exe" && executable.getClientRects().length === 1
+                && path.scrollWidth === path.clientWidth && sections.at(-1).getBoundingClientRect().bottom <= innerHeight;
+        })()`), "PostgreSQL details have visible sections and intact paths at " + width);
+        await capture("components-postgres-details-" + width);
+    }
     assert.deepEqual(exceptions, []);
-    console.log("PASS secondary packages panel, project menu, creation, scoped operations, Site drafts, SQLite and settings");
+    console.log("PASS Components inventory and tabs, packages, project menu, creation, scoped operations, Site drafts, SQLite and settings");
 
 } finally {
     if (socket?.readyState === WebSocket.OPEN && cdp) {

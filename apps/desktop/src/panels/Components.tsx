@@ -1,9 +1,12 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api, errorText, formatProgress, type CatalogItem, type Installed, type PackageUse, type Project, type UpdateNotice } from "../api";
 import { useAction } from "../useAction";
 import type { ActivityController } from "./Activity";
 import { Memcached } from "./Memcached";
 import "./components.css";
+
+const tabs = ["Inventory", "Updates", "Memcached"] as const;
+type ComponentsTab = typeof tabs[number];
 
 const groups = [
   ["runtime", "Runtimes"],
@@ -39,7 +42,13 @@ type Props = {
   onRefresh: () => void;
 };
 
-function useLabels(uses: PackageUse[], projects: Project[]) {
+function ComponentPath({ path }: { path: string }) {
+  return <>{path.split(/(?<=[/\\])/).map((part, index) => (
+    <Fragment key={index}>{index > 0 && <wbr />}{part}</Fragment>
+  ))}</>;
+}
+
+function referenceLabels(uses: PackageUse[], projects: Project[]) {
   return uses.map(({ projectId, scopeId, role }) => {
     if (role === "cache instance") return `Cache instance ${projectId}`;
     if (role === "database instance") return `Database instance ${projectId}`;
@@ -159,25 +168,42 @@ function ExistingComponent({ desktop, packages, onRefresh, roleTarget }: Pick<Pr
 }
 
 export function Components({ catalog, packages, desktop, inventoryReady, visible, engineId, projects, uses, activity, onActivity, onDataSettings, onRefresh, roleTarget }: Props) {
+  const [tab, setTab] = useState<ComponentsTab>("Inventory");
+  const tabButtons = useRef<(HTMLButtonElement | null)[]>([]);
   const { states, run } = useAction();
-  const [confirmDefault, setConfirmDefault] = useState<string | null>(null);
-  const [confirmRemoval, setConfirmRemoval] = useState<string | null>(null);
+  const [expandedPackage, setExpandedPackage] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<{ packageId: string; action: "default" | "remove" } | null>(null);
   const [registrationOpen, setRegistrationOpen] = useState(false);
   const [inventoryResult, setInventoryResult] = useState("");
   const [notices, setNotices] = useState<UpdateNotice[] | null>(null);
   const installedIds = new Set(packages.map((item) => item.id));
+  const availablePackages = catalog.filter((item) => !installedIds.has(item.id));
+  const inventoryGroups = groups.map(([kind, heading]) => ({
+    kind,
+    heading,
+    installed: packages.filter((item) => item.kind === kind),
+    available: availablePackages.filter((item) => item.kind === kind),
+  })).filter(({ installed, available }) => installed.length || available.length);
   const checking = states.updates;
   const catalogById = new Map(catalog.map((item) => [item.id, item]));
   function updateKind(notice: UpdateNotice) {
     if (notice.kind === "installable" || notice.kind === "news") return catalogById.get(notice.subject)?.kind;
     return undefined;
   }
+  const updateGroups = [
+    { heading: "Runtime updates", kind: "runtime" },
+    { heading: "Tool updates", kind: "tool" },
+  ].map((group) => ({ ...group, notices: notices?.filter((notice) => updateKind(notice) === group.kind) ?? [] }))
+    .filter((group) => group.notices.length > 0);
   const otherNotices = notices?.filter((notice) => {
     const kind = updateKind(notice);
     return notice.kind !== "dependency" && kind !== "runtime" && kind !== "tool";
   });
   useEffect(() => {
-    if (roleTarget) setRegistrationOpen(true);
+    if (roleTarget) {
+      setTab("Inventory");
+      setRegistrationOpen(true);
+    }
   }, [roleTarget]);
   const referencesReady = desktop && uses !== undefined;
 
@@ -190,43 +216,209 @@ export function Components({ catalog, packages, desktop, inventoryReady, visible
     const operation = active?.operation;
     const status = active?.cancelling ? "Cancelling…" : pending ? "Installing…" : entry?.state === "cancelled" ? "Install cancelled" : entry?.state === "failed" ? "Install failed" : "Available";
     const installError = install?.error || (entry?.state === "failed" ? entry.message : "");
-    return (
-      <li key={notice ? `${notice.kind}:${notice.subject}` : item.id} className="component-entry">
-        <div className="component-entry-heading">
-          <span><strong>{item.name}</strong> <span className="mono">{item.version}</span></span>
-          <span className={pending ? "pill warn" : "pill"}>{status}</span>
-        </div>
-        <p className="hint"><span className="mono">{item.target}</span></p>
-        {notice && <p className="hint">{notice.detail}</p>}
-        {operation && (
-          <div role="status">
-            <p className="hint">{operation.message} · {formatProgress(operation.bytes, operation.total)}</p>
-            <progress aria-label={`Installing ${item.name} ${item.version}`} max={operation.total || undefined} value={operation.total ? operation.bytes : undefined} />
+    const name = roleName(item.name);
+    const installButton = !pending && (
+      <button type="button" className="btn"
+        aria-label={`Install ${notice ? "update for " : ""}${name} ${item.version}`}
+        disabled={!activity.ready} onClick={() => void run(`install:${item.id}`, async () => {
+          await activity.startInstall(item);
+          onRefresh();
+        })}>
+        {notice ? "Install update" : "Install"}
+      </button>
+    );
+    const progress = operation && (
+      <div role="status">
+        <p className="hint">{operation.message} · {formatProgress(operation.bytes, operation.total)}</p>
+        <progress aria-label={`Installing ${name} ${item.version}`} max={operation.total || undefined} value={operation.total ? operation.bytes : undefined} />
+      </div>
+    );
+    const activityButton = entry && <button type="button" className="btn ghost" onClick={() => onActivity(entry.id)}>View activity</button>;
+    const error = installError && !pending && <p className="error" role="alert">{installError}</p>;
+    const cancelled = !pending && entry?.state === "cancelled";
+    if (notice) {
+      return (
+        <li key={`${notice.kind}:${notice.subject}`} className="component-entry">
+          <div className="component-entry-heading">
+            <span><strong>{name}</strong> <span className="mono">{item.version}</span></span>
+            <span className={pending ? "pill warn" : "pill"}>{status}</span>
           </div>
+          <p className="hint mono">{item.target}</p>
+          <p className="hint">{notice.detail}</p>
+          {progress}
+          <div className="row component-actions">{installButton}{activityButton}</div>
+          {error}
+        </li>
+      );
+    }
+    return (
+      <Fragment key={item.id}>
+        <tr>
+          <th scope="row">{name}</th>
+          <td className="mono" title={item.target}>{item.version}</td>
+          <td>Catalog</td>
+          <td>—</td>
+          <td className="inventory-row-action">{pending ? <span role="status">{status}</span> : installButton}</td>
+        </tr>
+        {(progress || error || cancelled || activityButton) && (
+          <tr className="inventory-detail">
+            <td colSpan={5}>
+              {progress}
+              {error}
+              {cancelled && <p className="hint">{status}</p>}
+              {activityButton}
+            </td>
+          </tr>
         )}
-        <div className="row component-actions">
-          {!pending && (
-            <button type="button" className="btn" aria-label={`Install ${notice ? "update for " : ""}${item.name} ${item.version}`} disabled={!activity.ready} onClick={() => void run(`install:${item.id}`, async () => {
-              await activity.startInstall(item);
-              onRefresh();
-            })}>
-              {notice ? "Install update" : "Install"}
-            </button>
-          )}
-          {entry && <button type="button" className="btn" onClick={() => onActivity(entry.id)}>View activity</button>}
-        </div>
-        {installError && !pending && <p className="error" role="alert">{installError}</p>}
-      </li>
+      </Fragment>
+    );
+  }
+
+  function installedRow(item: Installed) {
+    const name = roleName(item.name);
+    const refs = uses?.filter((use) => use.packageId === item.id);
+    const labels = referenceLabels(refs ?? [], projects);
+    const currentDefault = refs?.some((ref) => ref.projectId === "default" && ref.scopeId === null && ref.role === item.name);
+    const protectedReason = item.source === "existing"
+      ? "The original installation is managed outside Stackyard."
+      : labels.length > 0
+        ? "Change the selections or instances using this version before removing it."
+        : !item.removable
+          ? "This package is protected by the engine."
+          : "";
+    const count = labels.length - Number(currentDefault ?? false);
+    const referenceCount = `${count} reference${count === 1 ? "" : "s"}`;
+    const usage = !refs ? "Unavailable" : [currentDefault && "Global default", count > 0 && referenceCount].filter(Boolean).join(" · ") || "Unused";
+    const canSetDefault = roles.some(([id]) => id === item.name) && !currentDefault;
+    const canRemove = !protectedReason;
+    const expanded = expandedPackage === item.id;
+    const action = confirmation?.packageId === item.id && referencesReady ? confirmation.action : null;
+    const defaultAction = states[`default:${item.id}`];
+    const removeAction = states[`remove:${item.id}`];
+    const busy = defaultAction?.pending || removeAction?.pending;
+    const detailId = `inventory-detail-${encodeURIComponent(item.id)}`;
+    const detailsButtonId = `${detailId}-toggle`;
+    const triggerId = (kind: "default" | "remove") => `${detailId}-${kind}`;
+    function cancelConfirmation(kind: "default" | "remove") {
+      setConfirmation(null);
+      requestAnimationFrame(() => (document.getElementById(triggerId(kind)) ?? document.getElementById(detailsButtonId))?.focus());
+    }
+    function confirm(kind: "default" | "remove") {
+      const active = document.activeElement;
+      const focusStartedInDetail = document.getElementById(detailId)?.contains(active);
+      void run(`${kind}:${item.id}`, async () => {
+        setInventoryResult("");
+        if (kind === "default") {
+          await api.selectPackage("default", item.id);
+          setInventoryResult(`Selected ${name} ${item.version} as the global default.`);
+        } else {
+          await api.removePackage(item.id);
+          setExpandedPackage((id) => id === item.id ? null : id);
+          setInventoryResult(`Removed ${name} ${item.version}.`);
+        }
+        setConfirmation((value) => value?.packageId === item.id ? null : value);
+        onRefresh();
+        requestAnimationFrame(() => {
+          if (focusStartedInDetail && (document.activeElement === active || document.activeElement === document.body)) {
+            document.getElementById(kind === "default" ? detailsButtonId : "component-inventory")?.focus();
+          }
+        });
+      });
+    }
+    return (
+      <Fragment key={item.id}>
+        <tr className={expanded ? "inventory-expanded" : undefined}>
+          <th scope="row">{name}</th>
+          <td className="mono">{item.version}</td>
+          <td>{item.source === "existing" ? "Existing" : "Managed"}</td>
+          <td>{usage}</td>
+          <td className="inventory-row-action">
+            <button type="button" className="btn ghost" id={detailsButtonId} aria-expanded={expanded}
+              aria-label={`Details for ${name} ${item.version}`} aria-controls={detailId} onClick={() => {
+                setConfirmation(null);
+                setExpandedPackage(expanded ? null : item.id);
+              }}>Details</button>
+          </td>
+        </tr>
+        <tr id={detailId} className="inventory-detail inventory-installed-detail" hidden={!expanded}>
+          <td colSpan={5}>
+            <div className="inventory-detail-section">
+              <h3>Installation</h3>
+              <dl className="inventory-facts">
+                <dt>Platform</dt><dd className="mono">{item.target}</dd>
+                <dt>Location</dt><dd className="mono"><ComponentPath path={item.path || item.launch} /></dd>
+                {item.path && item.launch && item.launch !== item.path && (
+                  <><dt>Launch file</dt><dd className="mono"><ComponentPath path={item.launch} /></dd></>
+                )}
+              </dl>
+            </div>
+            {labels.length > 0 && (
+              <div className="inventory-detail-section">
+                <h3>Used by</h3>
+                <ul className="component-references">
+                  {labels.map((label, index) => <li key={index}>{label}</li>)}
+                </ul>
+              </div>
+            )}
+            <div className="inventory-detail-section inventory-management">
+              <h3>Management</h3>
+              {protectedReason && <p className="hint">{protectedReason}</p>}
+              {action ? (
+                <>
+                  <p>{action === "default" ? "Scopes that inherit this global default will use this version."
+                    : `Remove ${name} ${item.version} from disk?`}</p>
+                  <div className="row component-actions">
+                    <button type="button" className="btn" autoFocus disabled={busy} onClick={() => cancelConfirmation(action)}>Cancel</button>
+                    <button type="button" className="btn" disabled={busy || (action === "remove" ? !canRemove : !canSetDefault)}
+                      onClick={() => confirm(action)}>
+                      {action === "default" ? busy ? "Selecting…" : "Confirm default" : busy ? "Removing…" : "Confirm removal"}
+                    </button>
+                  </div>
+                </>
+              ) : (canSetDefault || canRemove) && (
+                <div className="row component-actions">
+                  {canSetDefault && <button type="button" className="btn" id={triggerId("default")}
+                    disabled={!referencesReady || busy} onClick={() => setConfirmation({ packageId: item.id, action: "default" })}>
+                    Set as global default
+                  </button>}
+                  {canRemove && <button type="button" className="btn" id={triggerId("remove")}
+                    aria-label={`Remove ${name} ${item.version}`} disabled={!referencesReady || busy}
+                    onClick={() => setConfirmation({ packageId: item.id, action: "remove" })}>Remove</button>}
+                </div>
+              )}
+              {(defaultAction?.error || removeAction?.error) &&
+                <p className="error" role="alert">{defaultAction?.error || removeAction?.error}</p>}
+            </div>
+          </td>
+        </tr>
+      </Fragment>
     );
   }
 
   return (
-    <div className="pair component-layout">
+    <div className="component-layout">
+      <div className="workspace-tabs" role="tablist" aria-label="Components sections">
+        {tabs.map((item, index) => (
+          <button key={item} id={`components-tab-${item}`} ref={(button) => { tabButtons.current[index] = button; }}
+            type="button" role="tab" aria-selected={tab === item} aria-controls={`components-panel-${item}`}
+            tabIndex={tab === item ? 0 : -1} onClick={() => setTab(item)}
+            onKeyDown={(event) => {
+              const next = event.key === "ArrowLeft" ? (index - 1 + tabs.length) % tabs.length
+                : event.key === "ArrowRight" ? (index + 1) % tabs.length
+                : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : undefined;
+              if (next === undefined) return;
+              event.preventDefault();
+              setTab(tabs[next]);
+              tabButtons.current[next]?.focus();
+            }}>{item}</button>
+        ))}
+      </div>
 
-      <section className="pane" aria-labelledby="component-inventory">
-        <div className="projects-toolbar">
-          <h2 id="component-inventory">Component inventory</h2>
-          <div className="row">
+      <section id="components-panel-Inventory" className="pane" role="tabpanel" tabIndex={0}
+        aria-labelledby="components-tab-Inventory" hidden={tab !== "Inventory"}>
+        <div className="project-panel-heading">
+          <h2 id="component-inventory" tabIndex={-1}>Component inventory</h2>
+          <div className="row component-tab-actions">
             <button type="button" className="btn primary" disabled={!desktop} aria-expanded={registrationOpen}
               aria-controls="existing-registration" onClick={() => {
                 setRegistrationOpen((open) => !open);
@@ -239,154 +431,70 @@ export function Components({ catalog, packages, desktop, inventoryReady, visible
           <ExistingComponent roleTarget={roleTarget} desktop={desktop} packages={packages} onRefresh={onRefresh} />
         </div>
         {!desktop && <p className="empty">Connect to the engine to manage components.</p>}
-        {inventoryReady && catalog.some((item) => !installedIds.has(item.id)) && <p className="hint">
-          Installing a version from the catalog requires a download. Installed versions remain usable offline.
-        </p>}
         {inventoryResult && <p className="hint" role="status">{inventoryResult}</p>}
-        {inventoryReady && groups.map(([kind, heading]) => {
-          const installed = packages.filter((item) => item.kind === kind);
-          const available = catalog.filter((item) => item.kind === kind && !installedIds.has(item.id));
-          return (
-            <section key={kind} className="component-group" aria-labelledby={`components-${kind}`}>
-              <h3 id={`components-${kind}`}>{heading}</h3>
-              {!installed.length && !available.length && <p className="empty">Record an existing component if you have a compatible executable.</p>}
-              <ul className="slips">
-                {installed.map((item) => {
-                  const refs = uses?.filter((use) => use.packageId === item.id);
-                  const labels = useLabels(refs ?? [], projects);
-                  const protectedReason = item.source === "existing"
-                    ? "The original installation is managed outside Stackyard."
-                    : labels.length > 0
-                      ? "Change the selections or instances using this version before removing it."
-                      : !item.removable
-                        ? "This package is protected by the engine."
-                        : "";
-                  const currentDefault = refs?.some((ref) => ref.projectId === "default" && ref.scopeId === null && ref.role === item.name);
-                  const defaultAction = states[`default:${item.id}`];
-                  const status = states[`remove:${item.id}`];
-                  const confirming = confirmRemoval === item.id;
-                  return (
-                    <li key={item.id} className="component-entry">
-                      <div className="component-entry-heading">
-                        <span><strong>{item.name}</strong> <span className="mono">{item.version}</span></span>
-                        <span className="pill">{item.source === "existing" ? "Existing" : "Managed · installed"}</span>
-                      </div>
-                      <p className="hint">{refs ? labels.length ? `Used by ${labels.length} selection${labels.length === 1 ? "" : "s"}` : "Unused" : "Usage unavailable"}</p>
-                      <details>
-                        <summary>Paths and references</summary>
-                        <p className="hint"><span className="mono">{item.target}</span></p>
-                      <p className="hint">Location <span className="mono">{item.path || item.launch}</span></p>
-                      {item.launch && item.launch !== item.path && (
-                        <p className="hint">Launch file <span className="mono">{item.launch}</span></p>
-                      )}
-                      {labels.length > 0 ? (
-                        <>
-                          <p className="hint">Used by</p>
-                          <ul className="component-references">{labels.map((label, index) => <li key={index}>{label}</li>)}</ul>
-                        </>
-                      ) : refs && <p className="hint">No recorded references.</p>}
-                        {protectedReason && <p className="hint">{protectedReason}</p>}
-                      </details>
-                      {roles.some(([id]) => id === item.name) && !currentDefault && (
-                        <div className="row component-actions">
-                          {confirmDefault === item.id && referencesReady ? (
-                            <>
-                              <span className="component-confirm">Scopes that inherit this global default will use this version.</span>
-                              <button type="button" className="btn" disabled={defaultAction?.pending} onClick={() => void run(`default:${item.id}`, async () => {
-                                setInventoryResult("");
-                                await api.selectPackage("default", item.id);
-                                setConfirmDefault(null);
-                                setInventoryResult(`Selected ${item.name} ${item.version} as the global default.`);
-                                onRefresh();
-                              })}>
-                                {defaultAction?.pending ? "Selecting…" : "Confirm default"}
-                              </button>
-                              <button type="button" className="btn" disabled={defaultAction?.pending} onClick={() => setConfirmDefault(null)}>Cancel</button>
-                            </>
-                          ) : (
-                            <button type="button" className="btn" disabled={!referencesReady || defaultAction?.pending} onClick={() => {
-                              setConfirmRemoval(null);
-                              setConfirmDefault(item.id);
-                            }}>
-                              Set as global default
-                            </button>
-                          )}
-                        </div>
-                      )}
-                      {defaultAction?.error && <p className="error" role="alert">{defaultAction.error}</p>}
-                      {!protectedReason && (
-                        <div className="row component-actions">
-                          {confirming && referencesReady ? (
-                            <>
-                              <span className="component-confirm">Remove this managed version from disk?</span>
-                              <button type="button" className="btn" disabled={status?.pending} onClick={() => void run(`remove:${item.id}`, async () => {
-                                setInventoryResult("");
-                                await api.removePackage(item.id);
-                                setConfirmRemoval(null);
-                                setInventoryResult(`Removed ${item.name} ${item.version}.`);
-                                onRefresh();
-                              })}>
-                                {status?.pending ? "Removing…" : "Confirm removal"}
-                              </button>
-                              <button type="button" className="btn" disabled={status?.pending} onClick={() => setConfirmRemoval(null)}>Cancel</button>
-                            </>
-                          ) : (
-                            <button type="button" className="btn" aria-label={`Remove ${item.name} ${item.version}`} disabled={!referencesReady || status?.pending} onClick={() => {
-                              setConfirmDefault(null);
-                              setConfirmRemoval(item.id);
-                            }}>
-                              {status?.pending ? "Removing…" : "Remove"}
-                            </button>
-                          )}
-                        </div>
-                      )}
-                      {status?.error && <p className="error" role="alert">{status.error}</p>}
-                    </li>
-                  );
-                })}
-                {available.map((item) => installRow(item))}
-              </ul>
-            </section>
-          );
-        })}
+        {inventoryReady && (inventoryGroups.length ? (
+          <div className="inventory-table-frame">
+            <table className="inventory-table" aria-labelledby="component-inventory">
+              <thead>
+                <tr>
+                  <th scope="col">Component</th>
+                  <th scope="col">Version</th>
+                  <th scope="col">Source</th>
+                  <th scope="col">Usage</th>
+                  <th scope="col" aria-label="Actions" />
+                </tr>
+              </thead>
+              {inventoryGroups.map(({ kind, heading, installed, available }) => (
+                <tbody key={kind}>
+                  <tr className="inventory-group"><th scope="rowgroup" colSpan={5}>{heading}</th></tr>
+                  {installed.map(installedRow)}
+                  {available.map((item) => installRow(item))}
+                </tbody>
+              ))}
+            </table>
+          </div>
+        ) : <p className="empty">No components in inventory.</p>)}
       </section>
-      <div className="component-sidebar">
-        <section className="pane" aria-labelledby="component-updates">
-          <h2 id="component-updates" tabIndex={-1}>Component updates</h2>
-          <p className="hint">Check the bundled catalog. Install a version alongside the current one, then select it for a scope under Manage packages.</p>
-          <button type="button" className="btn" disabled={!desktop || checking?.pending} onClick={() => void run("updates", async () => {
+      <section id="components-panel-Updates" className="pane" role="tabpanel" tabIndex={0}
+        aria-labelledby="components-tab-Updates" hidden={tab !== "Updates"}>
+        <div className="project-panel-heading">
+          <h2 id="component-updates">Component updates</h2>
+          <button type="button" className="btn primary" disabled={!desktop || checking?.pending} onClick={() => void run("updates", async () => {
             setNotices(null);
             setNotices(await api.updates());
           })}>{checking?.pending ? "Checking catalog…" : "Check updates"}</button>
-          {checking?.error && <p className="error" role="alert">{checking.error}</p>}
-          {notices && ([["runtime", "Runtime updates"], ["tool", "Tool updates"]] as const).map(([kind, heading]) => {
-            const updates = notices?.filter((notice) => updateKind(notice) === kind);
-            return <section className="component-group" key={kind} aria-labelledby={`updates-${kind}`}>
-              <h3 id={`updates-${kind}`}>{heading}</h3>
-              {updates?.length === 0 && <p className="empty" role="status">No updates in the bundled catalog.</p>}
-              {!!updates?.length && <ul className="slips">
-                {updates.map((notice) => {
-                  const item = catalogById.get(notice.subject);
-                  if (item && notice.kind === "installable" && !installedIds.has(item.id)) return installRow(item, notice);
-                  return <Notice key={`${notice.kind}:${notice.subject}`} notice={notice}
-                    name={item && `${roleName(item.name)} ${item.version}`}
-                    installed={Boolean(item && installedIds.has(item.id))} />;
-                })}
-              </ul>}
-            </section>;
-          })}
-          <p className="hint">Use Manage packages in a project to update its packages, or PHP Stack to update its extensions.</p>
-          {!!otherNotices?.length && <details className="component-group">
-            <summary>Other notices ({otherNotices.length})</summary>
+        </div>
+        <p className="hint">Check the bundled catalog for versions you can install alongside your current components.</p>
+        {checking?.error && <p className="error" role="alert">{checking.error}</p>}
+        {notices && !updateGroups.length && !otherNotices?.length &&
+          <p className="empty" role="status">No updates in the bundled catalog.</p>}
+        {updateGroups.map(({ kind, heading, notices: updates }) => (
+          <section className="component-group" key={kind} aria-labelledby={`updates-${kind}`}>
+            <h3 id={`updates-${kind}`}>{heading}</h3>
             <ul className="slips">
-              {otherNotices.map((notice) => <Notice key={`${notice.kind}:${notice.subject}`} notice={notice} />)}
+              {updates.map((notice) => {
+                const item = catalogById.get(notice.subject);
+                if (item && notice.kind === "installable" && !installedIds.has(item.id)) return installRow(item, notice);
+                return <Notice key={`${notice.kind}:${notice.subject}`} notice={notice}
+                  name={item && `${roleName(item.name)} ${item.version}`}
+                  installed={Boolean(item && installedIds.has(item.id))} />;
+              })}
             </ul>
-          </details>}
-        </section>
-        <details className="pane">
-          <summary>Memcached</summary>
-          <Memcached enabled={desktop} visible={visible} engineId={engineId} packages={packages} onRefresh={onRefresh} />
-        </details>
+          </section>
+        ))}
+        <p className="hint">Use Manage packages in a project to update its packages, or PHP Stack to update its extensions.</p>
+        {!!otherNotices?.length && <details className="component-group">
+          <summary>Other notices ({otherNotices.length})</summary>
+          <ul className="slips">
+            {otherNotices.map((notice) => <Notice key={`${notice.kind}:${notice.subject}`} notice={notice} />)}
+          </ul>
+        </details>}
+      </section>
+
+      <div id="components-panel-Memcached" role="tabpanel" tabIndex={0} aria-labelledby="components-tab-Memcached"
+        hidden={tab !== "Memcached"}>
+        <Memcached enabled={desktop} visible={visible && tab === "Memcached"} engineId={engineId}
+          packages={packages} onRefresh={onRefresh} />
       </div>
     </div>
   );

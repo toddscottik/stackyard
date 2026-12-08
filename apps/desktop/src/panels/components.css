@@ -1,20 +1,158 @@
-.pair.component-layout {
-  align-items: start;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-}
-
-.component-sidebar {
-  display: grid;
+.component-layout {
   min-width: 0;
-  gap: var(--gap);
 }
 
-.row.component-shortcuts {
-  display: none;
+.component-layout .project-panel-heading h2,
+.component-layout .component-tab-actions {
+  margin: 0;
 }
 
-.component-group {
-  margin-top: 20px;
+.inventory-table-frame {
+  margin-top: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  overflow-x: auto;
+}
+
+.inventory-table {
+  width: 100%;
+  min-width: 478px;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+}
+
+.inventory-table th,
+.inventory-table td {
+  padding: 6px 12px;
+  overflow-wrap: anywhere;
+}
+
+.inventory-table thead th {
+  color: var(--muted);
+  font-size: var(--fs-small);
+  font-weight: 500;
+  padding-block: 9px;
+}
+
+.inventory-table thead th:nth-child(1) { width: 28%; }
+.inventory-table thead th:nth-child(2) { width: 18%; }
+.inventory-table thead th:nth-child(3) { width: 16%; }
+.inventory-table thead th:nth-child(5) { width: 108px; }
+
+.inventory-table tbody tr > * {
+  border-top: 1px solid var(--border);
+}
+
+.inventory-group th {
+  background: var(--raised);
+  padding-block: 6px;
+  font-weight: 600;
+}
+
+.inventory-table th[scope="row"] {
+  font-weight: 500;
+}
+
+.inventory-table td {
+  color: var(--muted);
+}
+
+.inventory-row-action {
+  text-align: right;
+}
+
+.inventory-row-action .btn {
+  height: var(--control-height);
+}
+
+.inventory-row-action [aria-expanded] {
+  gap: 7px;
+}
+
+.inventory-row-action [aria-expanded]::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.inventory-row-action [aria-expanded="true"] {
+  background: var(--active);
+}
+
+.inventory-row-action [aria-expanded="true"]::after {
+  transform: translateY(1px) rotate(225deg);
+}
+
+.inventory-expanded,
+.inventory-detail {
+  background: var(--raised);
+}
+
+.inventory-table .inventory-detail > td {
+  padding: 14px 16px;
+}
+
+.inventory-table .inventory-installed-detail > td {
+  padding: 0;
+  color: var(--text);
+  background: var(--surface);
+}
+
+.inventory-expanded th[scope="row"] {
+  font-weight: 600;
+}
+
+.inventory-detail-section {
+  padding: 12px 16px;
+}
+
+.inventory-detail-section + .inventory-detail-section {
+  border-top: 1px solid var(--control);
+}
+
+.inventory-detail-section h3 {
+  margin: 0 0 8px;
+  font-size: var(--fs-section);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.inventory-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 20px;
+  margin: 0;
+}
+
+.inventory-facts dt {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.inventory-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.inventory-management {
+  background: var(--raised);
+}
+
+.inventory-table .inventory-detail p {
+  margin: 8px 0 0;
+}
+
+.inventory-table .inventory-management h3 + p {
+  margin-top: 0;
+}
+
+.inventory-detail .component-actions {
+  margin: 8px 0 0;
 }
 
 .component-entry {
@@ -52,12 +190,23 @@
 .component-references {
   margin: 0;
   padding-inline-start: 20px;
-  color: var(--muted);
+}
+
+.component-references li + li {
+  margin-top: 4px;
 }
 
 .component-existing-form,
 .component-candidates {
   margin-top: 12px;
+}
+
+.component-existing-form {
+  max-width: 44rem;
+}
+
+.component-endpoint-fields {
+  max-width: 36rem;
 }
 
 .component-candidates {
@@ -92,20 +241,4 @@
 .component-path-field .input {
   flex: 1 1 160px;
   min-width: 0;
-}
-
-@media (max-width: 800px) {
-  .pair.component-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .row.component-shortcuts {
-    display: flex;
-    margin: 0;
-  }
-
-  .component-shortcuts .btn {
-    color: var(--text);
-    text-decoration: none;
-  }
 }

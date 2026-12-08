@@ -118,7 +118,6 @@
 
 .create-options summary,
 .create-existing summary {
-  cursor: pointer;
   font-weight: 500;
   min-height: 44px;
   align-content: center;

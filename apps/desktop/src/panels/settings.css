@@ -133,7 +133,6 @@
 }
 
 .cleanup-protected summary {
-  cursor: pointer;
   color: var(--muted);
 }
 

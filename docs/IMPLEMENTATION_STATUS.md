@@ -330,6 +330,10 @@ Stackyard bundles IBM Plex Sans and Mono with their license and explains which p
 
 Activity waits for an engine snapshot before accepting new work after reconnect or a lost reply. The wizard resumes a reviewed creation from the task board and the registered project path. Configuration retains edits during tab switches and checks the manifest before allowing another save after an unconfirmed reply. Stage 17.1 builds the integrated acceptance matrix. [Stage 16.4 evidence](evidence/S16-RECOVERY.md)
 
+### Components inventory follow-up — 8 December 2026
+
+The Components inventory groups runtimes, tools, and servers in a table. Installed versions open inline details with paths, usage references, and management actions. Keyboard interaction and the minimum-size layout passed the Windows browser fixture. Native confirmation remains part of Stage 17. [Desktop usability evidence](evidence/S16-UX-AUDIT-IMPLEMENTATION.md)
+
 ## Stage 17.1 coordinator handoff — 1 December 2026
 
 The [acceptance matrix](evidence/S17-ACCEPTANCE.md) maps Stages 0–16, including 8A, to runnable fixtures or native procedures on Windows 10 x64 and macOS 14.5 arm64. It records exact candidate metadata, what earlier results demonstrate, and the open artifact and platform gates. Local links, procedure anchors, test target names and Markdown table structure were checked. Stage 17.2 starts with a clean candidate and a separate upgrade scenario on each target.
