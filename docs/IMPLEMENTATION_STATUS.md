@@ -386,3 +386,20 @@ and PowerShell parsing passed. The normal Cargo target measured 21.45 GiB
 before and 21.17 GiB after verification. The isolated test target used
 3.10 GiB, and the disposable source snapshot was removed. The hosted rerun
 is pending.
+
+## Windows CI standard-user session — 8 December 2026
+
+The per-executable launcher failed on hosted Windows Server 2025 with
+`STATUS_DLL_INIT_FAILED` before the Rust harness ran. The replacement
+launches the workspace command directly under a temporary standard user and
+streams Cargo output back to the job. The account receives read access to
+the checkout and Rust toolchain, and write access to its disposable test
+files. The engine's administrator guard continues to apply.
+
+The hosted `windows-latest` job ran `cargo test --locked --workspace
+--no-fail-fast` with Rust 1.99.1 and reported 183 passes and zero failures.
+The project, forget, and both junction tests passed. A local launcher
+probe verified forwarding of arguments, both output streams, and a
+nonzero Cargo exit code. The final verification branch passed both the
+Windows and macOS matrix jobs at commit dd5c305.
+[Hosted Windows result](https://github.com/toddscottik/stackyard/actions/runs/48028102334/job/147345804849)

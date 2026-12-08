@@ -15,12 +15,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install the pinned toolchain
         run: rustup show active-toolchain
       - name: Test the Windows workspace without elevation
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./.github/scripts/test-windows.ps1 --workspace --no-fail-fast
+        run: ./.github/scripts/test-windows.ps1
       - name: Test the workspace
         if: runner.os != 'Windows'
         run: cargo test --workspace
