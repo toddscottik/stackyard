@@ -12,6 +12,14 @@
   background: var(--surface);
 }
 
+.create-review-actions {
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--border);
+}
+
 .create-main,
 .create-sidebar {
   display: grid;
@@ -36,6 +44,7 @@
 }
 
 .create-sheet h2 {
+  justify-self: start;
   font-size: var(--fs-title);
   font-weight: 600;
   line-height: 1.25;

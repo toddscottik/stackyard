@@ -24,7 +24,8 @@ export function Memcached({ enabled, visible, engineId, packages, onRefresh }: {
   const [address, setAddress] = useState("127.0.0.1");
   const [externalPort, setExternalPort] = useState("11211");
   const [probe, setProbe] = useState<MemcachedProbe | null>(null);
-  const choices = packages.filter((item) => item.kind === "server" && item.name === "memcached");
+  const choices = packages.filter((item) => item.kind === "server" && item.name === "memcached"
+    && (item.source === "existing" || cache.value?.managedAvailable));
   const selected = choices.find((item) => item.id === packageId) ?? choices[0];
   const createPort = portNumber(localPort, 0);
   const validLocalPort = createPort !== null && (createPort === 0 || createPort >= 1024);
@@ -60,7 +61,7 @@ export function Memcached({ enabled, visible, engineId, packages, onRefresh }: {
       {cache.value?.managedAvailable === false && <p className="hint">The catalog has no approved Memcached server for this platform.</p>}
       {cache.value?.instances.length === 0 && !cache.error && <p className="empty">{choices.length
         ? "Choose a server package below to create a local instance."
-        : "Record a Memcached server in Components or check an existing endpoint below."}</p>}
+        : "Check a running Memcached endpoint below."}</p>}
       <ul className="slips" aria-label="Local Memcached instances">
         {cache.value?.instances.map((instance) => {
           const pkg = choices.find((item) => item.id === instance.package_id);

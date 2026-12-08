@@ -12,9 +12,11 @@ type Props = {
   project: Project;
   enabled: boolean;
   activity: ActivityController;
-  onActivity: () => void;
+  onActivity: (id: string) => void;
   refreshProjects: () => void;
-  onDependencies: () => void;
+  onDependencies: (scopeId: string) => void;
+  scopeId?: string;
+  onScope: (scopeId: string) => void;
 };
 
 function abiDetails(abi: PhpIdentity) {
@@ -43,10 +45,9 @@ export function PhpStack(props: Props) {
 }
 
 function ProjectPhpStack(props: Props) {
-  const [scopeId, setScopeId] = useState("");
   const choiceId = useId();
   const scopes = props.project.scopes.filter((scope) => scope.runtime === "php");
-  const scope = scopes.find((item) => item.id === scopeId) ?? scopes[0];
+  const scope = scopes.find((item) => item.id === props.scopeId) ?? scopes[0];
   if (!scope) return null;
   const selection = scope.selections.find((item) => item.role === "php")?.packageId;
   return <section className="block" aria-label="PHP Stack">
@@ -54,14 +55,14 @@ function ProjectPhpStack(props: Props) {
     <p className="hint">The PHP memcached extension is a client. Manage local Memcached servers and check endpoints in Components.</p>
     <div className="field">
       <label htmlFor={choiceId}>PHP scope</label>
-      <select id={choiceId} className="input" value={scope.id} onChange={(event) => setScopeId(event.target.value)}>
+      <select id={choiceId} className="input" value={scope.id} onChange={(event) => props.onScope(event.target.value)}>
         {scopes.map((item) => <option key={item.id} value={item.id}>{item.id} · {item.directory || "."}</option>)}
       </select>
     </div>
     {selection ? <ScopedPhpStack key={JSON.stringify([scope.id, scope.directory, selection])} {...props} scope={scope} /> :
       <section className="block">
         <p className="hint">Select a PHP runtime for {scope.id} before inspecting extensions.</p>
-        <button type="button" className="btn" onClick={props.onDependencies}>Choose runtime in Dependencies</button>
+        <button type="button" className="btn" id="choose-php-runtime" onClick={() => props.onDependencies(scope.id)}>Choose runtime</button>
       </section>}
   </section>;
 }
@@ -163,6 +164,7 @@ function ScopedPhpStack({ project, scope, enabled, activity, onActivity, refresh
       <div className="row">
         <button type="button" className="btn" disabled={disabled || pending} aria-label={`Download ${item.name} ${item.package.version}`}
           onClick={() => void download(item.package)}>{pending ? "Downloading…" : "Download"}</button>
+        {task && <button type="button" className="btn ghost" onClick={() => onActivity(task.id)}>View activity</button>}
         {task && <button type="button" className="btn ghost" disabled={!enabled || task.cancelling}
           onClick={() => void activity.cancel(task.id)}>{task.cancelling ? "Cancelling…" : "Cancel"}</button>}
       </div>
@@ -273,7 +275,6 @@ function ScopedPhpStack({ project, scope, enabled, activity, onActivity, refresh
             </li>)}
           </ul>
         </details>}
-        {(available.length > 0 || installing !== null) && <button type="button" className="btn ghost" onClick={onActivity}>View activity</button>}
       </section>
     </>}
   </>;

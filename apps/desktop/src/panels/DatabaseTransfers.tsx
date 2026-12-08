@@ -1,18 +1,20 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type Databases, type DatabaseTransfer } from "../api";
 import { useAction } from "../useAction";
 import type { ActivityController } from "./Activity";
 import { databaseEngineName } from "./Databases";
 
-export function DatabaseTransfers({ projectId, databases, enabled, activity, onActivity }: {
+export function DatabaseTransfers({ projectId, databases, enabled, activity, onActivity, backupTarget }: {
   projectId: string;
   databases: Databases | null;
   enabled: boolean;
   activity: ActivityController;
-  onActivity: () => void;
+  onActivity: (id: string) => void;
+  backupTarget?: { selection: string };
 }) {
+  const details = useRef<HTMLDetailsElement>(null);
   const [selection, setSelection] = useState("");
-  const [operation, setOperation] = useState<"backup" | "restore">("backup");
+  const [operation, setOperation] = useState<"backup" | "restore">("restore");
   const [source, setSource] = useState("");
   const [destination, setDestination] = useState("");
   const [newDatabase, setNewDatabase] = useState("");
@@ -36,6 +38,15 @@ export function DatabaseTransfers({ projectId, databases, enabled, activity, onA
     setDestination("");
     setNewDatabase(database ? database.databaseName.slice(0, 54) + "_restored" : "");
   }
+
+  useEffect(() => {
+    if (!backupTarget || !details.current) return;
+    setOperation("backup");
+    setSelection(backupTarget.selection);
+    resetPaths(backupTarget.selection);
+    details.current.open = true;
+    document.getElementById("transfer-database")?.focus();
+  }, [backupTarget]);
 
   function chooseFile(input: boolean) {
     void run("browse", async () => {
@@ -68,8 +79,8 @@ export function DatabaseTransfers({ projectId, databases, enabled, activity, onA
     void run("submit", () => activity.startDatabaseTransfer(projectId, transfer));
   }
 
-  return <details className="project-database-transfers">
-    <summary>Backup and restore{busy ? " · In progress" : ""}</summary>
+  return <details ref={details} className="project-database-transfers">
+    <summary>{operation === "backup" && selection ? "Back up database" : "Restore from file"}{busy ? " · In progress" : ""}</summary>
     <form onSubmit={(event) => { event.preventDefault(); submit(); }}>
       <fieldset className="database-fields" disabled={disabled}>
         <div className="transfer-fields">
@@ -135,7 +146,7 @@ export function DatabaseTransfers({ projectId, databases, enabled, activity, onA
       {entry.error && <p className="action-error" role="alert">{entry.error}</p>}
       {entry.state === "running" && <button type="button" className="btn" disabled={!enabled || entry.cancelling}
         onClick={() => void activity.cancel(entry.id)}>Cancel transfer</button>}
-      <button type="button" className="btn ghost" onClick={onActivity}>View activity</button>
+      <button type="button" className="btn ghost" onClick={() => onActivity(entry.id)}>View activity</button>
     </div>}
   </details>;
 }

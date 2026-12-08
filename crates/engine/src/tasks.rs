@@ -9,6 +9,9 @@ pub struct TaskSnapshot {
     pub label: String,
     pub state: String,
     pub message: String,
+    pub project_id: String,
+    pub task_kind: &'static str,
+    pub scope_id: Option<String>,
 }
 
 impl TaskSnapshot {
@@ -18,6 +21,9 @@ impl TaskSnapshot {
             label: self.label,
             state: self.state,
             message: self.message,
+            project_id: Some(self.project_id),
+            task_kind: Some(self.task_kind.into()),
+            scope_id: self.scope_id,
         }
     }
 }
@@ -25,6 +31,8 @@ impl TaskSnapshot {
 struct Task {
     label: String,
     project_id: String,
+    task_kind: &'static str,
+    scope_id: Option<String>,
     state: String,
     message: String,
     cancel: Arc<AtomicBool>,
@@ -36,6 +44,9 @@ impl Task {
             label: self.label.clone(),
             state: self.state.clone(),
             message: self.message.clone(),
+            project_id: self.project_id.clone(),
+            task_kind: self.task_kind,
+            scope_id: self.scope_id.clone(),
         }
     }
 }
@@ -53,12 +64,20 @@ impl TaskBoard {
         })
     }
 
-    pub fn start(&self, label: String, project_id: &str) -> (String, Arc<AtomicBool>) {
+    pub fn start(
+        &self,
+        label: String,
+        project_id: &str,
+        task_kind: &'static str,
+        scope_id: Option<&str>,
+    ) -> (String, Arc<AtomicBool>) {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let cancel = Arc::new(AtomicBool::new(false));
         let task = Task {
             label,
             project_id: project_id.to_owned(),
+            task_kind,
+            scope_id: scope_id.map(str::to_owned),
             state: "running".to_string(),
             message: "running".to_string(),
             cancel: Arc::clone(&cancel),
@@ -151,8 +170,14 @@ impl TaskBoard {
                     label: clip(&task.label, SUMMARY_BYTES),
                     state: task.state.clone(),
                     message: clip(&task.message, SUMMARY_BYTES),
+                    ..task.snapshot()
                 };
-                let size = 112 + json_size(&summary.label) + json_size(&summary.message);
+                let size = 168
+                    + json_size(&summary.label)
+                    + json_size(&summary.message)
+                    + json_size(&summary.project_id)
+                    + json_size(summary.task_kind)
+                    + summary.scope_id.as_deref().map_or(0, json_size);
                 (summary.into_outcome(&format!("task-{id}")), size)
             },
         )

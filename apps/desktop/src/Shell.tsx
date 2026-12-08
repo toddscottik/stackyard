@@ -2,9 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 
 const sections = {
   projects: "Projects",
-  create: "Create project",
   components: "Components",
-  databases: "Databases",
+  databases: "Database instances",
   activity: "Activity",
   settings: "Settings",
 };
@@ -61,7 +60,7 @@ export function Shell({
       if (!modifier || event.altKey || event.defaultPrevented || event.repeat || event.isComposing) return;
       if (event.target instanceof HTMLElement && (event.target.isContentEditable
         || event.target.closest("input, textarea, select"))) return;
-      const digit = /^Digit([1-6])$/.exec(event.code)?.[1];
+      const digit = /^Digit([1-5])$/.exec(event.code)?.[1];
       const destination = event.shiftKey && digit ? sectionIds[Number(digit) - 1]
         : !event.shiftKey && event.key === "," ? "settings" : undefined;
       if (!destination) return;
@@ -131,7 +130,7 @@ export function Shell({
           onClick={() => setMenuOpen(true)}>
           Menu
         </button>
-        <h1 ref={heading} tabIndex={-1}>{sections[section]}</h1>
+        <h1 id="section-heading" ref={heading} tabIndex={-1}>{sections[section]}</h1>
       </header>
       <div className="sheet" inert={menuOpen}><main id="main" tabIndex={-1}>{children}</main></div>
     </div>

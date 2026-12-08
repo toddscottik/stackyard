@@ -62,6 +62,7 @@ export type Service = {
   detail: string;
   scopeId: string;
   readinessState: string;
+  runtimeBlocker?: string | null;
   readiness: Readiness | null;
   httpStatus: number | null;
   endpoint: { protocol: "http" | "tcp" | "fastcgi"; requestedPort: number; resolvedPort: number | null } | null;
@@ -114,7 +115,7 @@ export function formatProgress(bytes: number, total: number): string {
   }
   return formatSize(bytes);
 }
-export type Task = { id: string; label: string; state: string; message: string };
+export type Task = { id: string; label: string; state: string; message: string; projectId?: string | null; taskKind?: string | null; scopeId?: string | null };
 export type DependencyOverview = {
   manager: string;
   directory: string;
@@ -285,7 +286,7 @@ export type ProjectPreview = {
   diagnostics: Diagnostic[];
 };
 
-export type ConfigDiagnostic = { code: string; severity: string; field: string; message: string };
+export type ConfigDiagnostic = { code: string; severity: string; field: string; message: string; service_id?: string };
 export type ConfigScope = {
   id: string; directory: string; runtime: string; manager: string; lockfile_root: string; environment: string;
 };

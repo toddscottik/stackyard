@@ -16,7 +16,7 @@ export function databasePort(input: string, maximum = 65535) {
 
 export function DatabasesScreen({
   databases, packages, catalog, projects, desktop, inventoryReady, onDatabases, onInstall, onActivity, onRefresh,
-  showPostgresSetup, onManageComponents,
+  showPostgresSetup, onManageComponents, installOperation, onCreated,
 }: {
   databases: Databases | null;
   packages: Installed[];
@@ -26,16 +26,20 @@ export function DatabasesScreen({
   inventoryReady: boolean;
   onDatabases: (view: Databases) => void;
   onInstall: (item: CatalogItem) => Promise<void>;
-  onActivity: () => void;
+  onActivity: (id: string) => void;
+  onCreated: (id: string) => void;
+  installOperation: (packageId: string) => string | undefined;
   onRefresh: () => void;
   showPostgresSetup: boolean;
-  onManageComponents: () => void;
+  onManageComponents: (role?: string) => void;
 }) {
   const { states, run } = useAction();
   const [packageId, setPackageId] = useState("");
+  const [postgresHelp, setPostgresHelp] = useState(false);
   const [port, setPort] = useState("");
   const [plan, setPlan] = useState<DbCreatePlan | null>(null);
   const [result, setResult] = useState("");
+  const operationId = plan ? installOperation(plan.packageId) : undefined;
   const instances = databases?.instances ?? [];
   const running = instances.filter((instance) => instance.state === "running").length;
   const isServer = (item: CatalogItem) => item.kind === "server" && ["mysql", "postgres"].includes(item.name);
@@ -101,9 +105,13 @@ export function DatabasesScreen({
       <section className="pane" aria-labelledby="database-create">
         <h2 id="database-create">Create instance</h2>
         {inventoryReady && installed.length + downloadable.length === 0 && <p className="empty">
-          No MySQL or PostgreSQL server packages are available here. Record an existing installation in Components to use it.
+          No MySQL or PostgreSQL server packages are available here.
         </p>}
-        {showPostgresSetup && <PostgresSetup onManageComponents={onManageComponents} />}
+        {inventoryReady && installed.length + downloadable.length === 0 && <button type="button" className="btn"
+          onClick={() => onManageComponents("mysql")}>Record an existing server</button>}
+        {showPostgresSetup && <button type="button" className="btn" aria-expanded={postgresHelp}
+          onClick={() => setPostgresHelp((value) => !value)}>Set up PostgreSQL</button>}
+        {showPostgresSetup && postgresHelp && <PostgresSetup onManageComponents={() => onManageComponents("postgres")} open />}
         {inventoryReady && installed.length + downloadable.length > 0 && <form onSubmit={(event) => {
           event.preventDefault();
           if (disabled || !packageId || requestedPort === null) return;
@@ -158,10 +166,12 @@ export function DatabasesScreen({
               }
               const view = await api.createDatabase(plan);
               setPlan(null);
+              const created = view.instances.find((instance) => !instances.some((before) => before.id === instance.id));
+              if (created) onCreated(created.id);
               return view;
             })}>{plan.requiresDownload ? "Download and create" : "Create and start"}</button>
             <button type="button" className="btn ghost" disabled={pending} onClick={() => setPlan(null)}>Cancel</button>
-            {plan.requiresDownload && <button type="button" className="btn ghost" onClick={onActivity}>View activity</button>}
+            {plan.requiresDownload && operationId && <button type="button" className="btn ghost" onClick={() => onActivity(operationId)}>View activity</button>}
           </div>
         </div>}
       </section>

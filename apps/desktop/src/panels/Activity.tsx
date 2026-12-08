@@ -22,6 +22,9 @@ type Entry = {
   state: string;
   message: string;
   engineId: number | null;
+  projectId?: string | null;
+  taskKind?: string | null;
+  scopeId?: string | null;
   operation?: Operation;
   request?: Request;
   cancelling?: boolean;
@@ -53,6 +56,9 @@ function taskEntry(task: Task, engineId: number | null): Entry {
     label: task.label,
     state: task.state,
     message: task.message,
+    projectId: task.projectId,
+    taskKind: task.taskKind,
+    scopeId: task.scopeId,
     engineId,
   };
 }
@@ -67,11 +73,13 @@ function requestKey(request: Request): string {
 }
 
 function transferProject(entry: Entry): string | undefined {
+  if (entry.taskKind === "database_transfer" && entry.projectId) return entry.projectId;
   if (entry.request?.kind === "transfer") return entry.request.projectId;
   return entry.kind === "task" ? /^Database (?:backup|restore) · (.+)$/.exec(entry.label)?.[1] : undefined;
 }
 
 function dependencyProject(entry: Entry): string | undefined {
+  if (entry.taskKind === "dependency" && entry.projectId) return entry.projectId;
   if (entry.request?.kind === "task") {
     return entry.request.input.projectId;
   }
@@ -423,7 +431,7 @@ export function useActivity({ enabled, engineId, onInstalled }: {
     },
     installing: (id: string) => pending.has(`install:${id}`) || entries.some((entry) => entry.operation?.catalogId === id && entry.state === "running"),
     startDependency: async (input: DependencyInput) => {
-      await start({ kind: "task", input: { ...input, packageName: input.packageName.trim(), scope: input.scope.trim() } });
+      return start({ kind: "task", input: { ...input, packageName: input.packageName.trim(), scope: input.scope.trim() } });
     },
     dependencyBusy: (projectId: string) => pending.has(`deps:${projectId}`) || entries.some((entry) => dependencyProject(entry) === projectId && entry.state === "running"),
     dependencyEntry: (projectId: string) => entries.find((entry) => dependencyProject(entry) === projectId && entry.state === "running") ??
@@ -453,9 +461,15 @@ export function useActivity({ enabled, engineId, onInstalled }: {
 
 export type ActivityController = ReturnType<typeof useActivity>;
 
-export function Activity({ controller, onComponents }: { controller: ActivityController; onComponents: () => void }) {
+export function Activity({ controller, onComponents, operationId, onProject }: {
+  controller: ActivityController;
+  onComponents: () => void;
+  operationId?: string;
+  onProject: (id: string, tab: "Overview" | "Dependencies" | "Databases" | "Stack", scopeId?: string) => void;
+}) {
   const { entries, enabled, loading, error } = controller;
-  const sorted = [...entries].sort((a, b) => Number(b.state === "running") - Number(a.state === "running"));
+  const visibleEntries = operationId ? entries.filter((entry) => entry.id === operationId) : entries;
+  const sorted = [...visibleEntries].sort((a, b) => Number(b.state === "running") - Number(a.state === "running"));
   return (
     <section className="pane" aria-labelledby="activity-heading">
       <h2 id="activity-heading">Activity</h2>
@@ -464,7 +478,8 @@ export function Activity({ controller, onComponents }: { controller: ActivityCon
       {error && (
         <p role="alert">Could not load activity. {error} <button className="btn" disabled={!enabled || loading} onClick={controller.refresh}>Retry activity</button></p>
       )}
-      {enabled && !loading && !error && entries.length === 0 && <div className="block">
+      {operationId && !loading && !visibleEntries.length && <p className="hint" role="status">This operation is unavailable in the current activity history.</p>}
+      {!operationId && enabled && !loading && !error && entries.length === 0 && <div className="block">
         <p className="hint">Downloads, project setup and database transfers appear here when started.</p>
         <button type="button" className="btn" onClick={onComponents}>Open Components</button>
       </div>}
@@ -473,6 +488,13 @@ export function Activity({ controller, onComponents }: { controller: ActivityCon
         const operation = entry.operation;
         // Only installations can be retried here without re-reviewing project files.
         const retry = !running && entry.state !== "succeeded" && entry.request?.kind === "install" ? entry.request : undefined;
+        const owner = entry.projectId ?? dependencyProject(entry) ?? transferProject(entry) ??
+          (entry.request?.kind === "create" ? entry.request.plan.project_id ?? entry.request.plan.request.name
+            : entry.request?.kind === "install" ? entry.request.phpScope?.projectId : undefined);
+        const tab = dependencyProject(entry) ? "Dependencies" : transferProject(entry) ? "Databases"
+          : entry.request?.kind === "install" ? "Stack" : "Overview";
+        const scopeId = entry.scopeId ?? (entry.request?.kind === "task" ? entry.request.input.scopeId
+          : entry.request?.kind === "install" ? entry.request.phpScope?.scopeId : undefined);
         const uncertainTask = entry.kind === "task" && ["interrupted", "unavailable", "request failed"].includes(entry.state);
         return (
           <article key={entry.id} className="block">
@@ -491,6 +513,7 @@ export function Activity({ controller, onComponents }: { controller: ActivityCon
             {(entry.output ?? entry.message) && <pre className="output">{entry.output ?? entry.message}</pre>}
             {entry.error && <p role="alert">{entry.error}</p>}
             {uncertainTask && <p className="hint">Check the project and its files before trying this action again. Work may have already been applied.</p>}
+            {owner && <button type="button" className="btn ghost" onClick={() => onProject(owner, tab, scopeId)}>Open project</button>}
             {running && (
               <button className="btn" aria-label={`Cancel ${entry.label}`} disabled={!enabled || entry.cancelling}
                 onClick={() => void controller.cancel(entry.id)}>{entry.cancelling ? "Cancelling…" : "Cancel"}</button>

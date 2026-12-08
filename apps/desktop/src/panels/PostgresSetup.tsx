@@ -1,11 +1,11 @@
 import { api } from "../api";
 import { useAction } from "../useAction";
 
-export function PostgresSetup({ onManageComponents }: { onManageComponents: () => void }) {
+export function PostgresSetup({ onManageComponents, open }: { onManageComponents: () => void; open?: boolean }) {
   const { states, run } = useAction();
   const download = states.download;
 
-  return <details className="postgres-setup">
+  return <details className="postgres-setup" open={open}>
     <summary>Set up PostgreSQL on macOS</summary>
     <ol>
       <li>Download the Universal build of Postgres.app for PostgreSQL 16 and move it to Applications.</li>

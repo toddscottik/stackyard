@@ -424,9 +424,6 @@ fn validate_v2(raw: RawManifest) -> Result<Manifest> {
             (None, RuntimeRole::Python) => EnvironmentOwnership::Managed,
             (None, _) => EnvironmentOwnership::Project,
             (Some("managed"), RuntimeRole::Python) => EnvironmentOwnership::Managed,
-            (Some("project"), RuntimeRole::Python) => {
-                return invalid("Python scopes require managed environments")
-            }
             (Some("project"), _) => EnvironmentOwnership::Project,
             (Some("managed"), _) => {
                 return invalid("managed environments are supported only for Python scopes")
@@ -1251,10 +1248,16 @@ readiness = { kind = "process", grace_ms = 500 }
     }
 
     #[test]
-    fn schema_two_rejects_project_owned_python_environment() {
+    fn schema_two_preserves_explicit_project_owned_python_environment() {
         let project_python =
             MIXED_V2.replace("environment = \"managed\"", "environment = \"project\"");
-        assert!(parse_manifest(&project_python).is_err());
+        let manifest = parse_manifest(&project_python).expect("project-owned Python scope");
+        let python = manifest
+            .scopes
+            .iter()
+            .find(|scope| scope.runtime == RuntimeRole::Python)
+            .unwrap();
+        assert_eq!(python.environment, EnvironmentOwnership::Project);
     }
 
     #[test]

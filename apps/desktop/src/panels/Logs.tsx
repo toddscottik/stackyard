@@ -9,13 +9,15 @@ const POLL_MS = 700;
 export function Logs({
   projectId,
   services,
+  serviceTarget,
   enabled,
 }: {
   projectId: string;
   services: Service[];
+  serviceTarget?: string;
   enabled: boolean;
 }) {
-  const [serviceId, setServiceId] = useState(services[0]?.id ?? "");
+  const [serviceId, setServiceId] = useState(serviceTarget ?? services[0]?.id ?? "");
   const [text, setText] = useState("");
   const [paused, setPaused] = useState(false);
   const [error, setError] = useState("");
@@ -27,6 +29,7 @@ export function Logs({
   const pollVersion = useRef(0);
   const outputRef = useRef<HTMLPreElement>(null);
   const selection = services.some((service) => service.id === serviceId) ? serviceId : services[0]?.id ?? "";
+  useEffect(() => { if (serviceTarget) setServiceId(serviceTarget); }, [serviceTarget]);
   const selected = services.find((service) => service.id === selection);
 
   useEffect(() => {
@@ -103,7 +106,7 @@ export function Logs({
   }, [enabled, paused, projectId, selection, selected?.state]);
 
   return (
-    <section className="block" aria-label="Service logs">
+    <section id={text ? undefined : "service-log-output"} tabIndex={text ? undefined : -1} className="block" aria-label="Service logs">
       <div className="row">
         <div className="field">
           <label htmlFor="log-service">Service</label>
@@ -126,7 +129,7 @@ export function Logs({
         <p className="hint" role="status">Reading logs for {selection}…</p>}
       {!enabled && <p className="hint">Reconnect to the engine to follow logs.</p>}
       {paused && enabled && <p className="hint">Following is paused. Resume following to read new output.</p>}
-      {text ? <pre ref={outputRef} className="output" tabIndex={0} aria-label={`${selection} service log`}>{text}</pre> :
+      {text ? <pre id="service-log-output" ref={outputRef} className="output" tabIndex={0} aria-label={`${selection} service log`}>{text}</pre> :
         enabled && !paused && !loading && !error && (!selection || readSelection === selection) && <p className="empty">{selected
           ? selected.state === "stopped" ? `Start the project to capture output from ${selection}.` : `${selection} has produced no output yet.`
           : "This project has no services to log."}</p>}

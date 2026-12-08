@@ -88,9 +88,14 @@ pub fn start_exec(
     let launch = service_launch(data_dir, &project, &service, port, args)?;
     let log_path = service_log_path(data_dir, project_id, &format!("{service_id}-exec"));
     let label = format!("exec {project_id} {service_id}");
-    spawn_task(tasks, project_id, label, move |cancel, _| {
-        run_launch(&launch, &log_path, &cancel, Duration::from_secs(20))
-    })
+    spawn_task(
+        tasks,
+        project_id,
+        label,
+        "exec",
+        Some(&service.scope_id),
+        move |cancel, _| run_launch(&launch, &log_path, &cancel, Duration::from_secs(20)),
+    )
 }
 
 pub fn start_dependency(
@@ -107,44 +112,48 @@ pub fn start_dependency(
     let scope = scope.to_string();
     let label = format!("deps {} {project_id}", action_name(action));
     let task_board = Arc::clone(tasks);
-    spawn_task(tasks, project_id, label, move |cancel, operation| {
-        run_dependency(
-            &data_dir,
-            &project,
-            DepRequest {
-                action,
-                package: package.as_deref(),
-                scope: &scope,
-                scope_id: None,
-            },
-            &cancel,
-            &|message| task_board.progress(operation, message),
-        )
-    })
+    spawn_task(
+        tasks,
+        project_id,
+        label,
+        "dependency",
+        None,
+        move |cancel, operation| {
+            run_dependency(
+                &data_dir,
+                &project,
+                DepRequest {
+                    action,
+                    package: package.as_deref(),
+                    scope: &scope,
+                    scope_id: None,
+                },
+                &cancel,
+                &|message| task_board.progress(operation, message),
+            )
+        },
+    )
 }
 
 pub fn task_outcome(tasks: &TaskBoard, id: &str) -> Result<Outcome> {
     let Some(task) = tasks.snapshot(id) else {
         return Err(Error::InvalidMessage(format!("task {id} was not found")));
     };
-    Ok(Outcome::Task {
-        id: id.to_string(),
-        label: task.label,
-        state: task.state,
-        message: task.message,
-    })
+    Ok(task.into_outcome(id))
 }
 
 pub(crate) fn spawn_task<F>(
     tasks: &Arc<TaskBoard>,
     project_id: &str,
     label: String,
+    task_kind: &'static str,
+    scope_id: Option<&str>,
     work: F,
 ) -> Result<Outcome>
 where
     F: FnOnce(Arc<AtomicBool>, &str) -> std::result::Result<String, Error> + Send + 'static,
 {
-    let (id, cancel) = tasks.start(label, project_id);
+    let (id, cancel) = tasks.start(label, project_id, task_kind, scope_id);
     let tasks_for_job = Arc::clone(tasks);
     let operation = id.clone();
     tokio::task::spawn_blocking(move || match work(cancel, &operation) {
@@ -759,6 +768,8 @@ pub fn start_dependency_scoped(
         tasks,
         project_id,
         format!("deps {} {project}/{scope}", action_name(action)),
+        "dependency",
+        Some(scope_id),
         move |cancel, operation| {
             run_dependency(
                 &data,

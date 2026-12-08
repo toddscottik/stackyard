@@ -92,6 +92,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html {
   -webkit-text-size-adjust: 100%;
 }
@@ -561,13 +565,6 @@ select.input {
   border: 1px dashed var(--control);
   border-radius: var(--radius-card);
   color: var(--muted);
-}
-
-.dependency-declarations {
-  max-height: 12rem;
-  overflow: auto;
-  overflow-wrap: anywhere;
-  padding-inline-start: 1.4rem;
 }
 
 .output {

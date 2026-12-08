@@ -3,10 +3,9 @@ import { api, type Databases, type DbCredentials, type Project } from "../api";
 import { useAction } from "../useAction";
 import { databaseEngineName, databasePort } from "./Databases";
 import { ServiceDatabaseMappings } from "./ServiceDatabaseMappings";
-import { PostgresSetup } from "./PostgresSetup";
 
 export function ProjectDatabases({ projectId, services, databases, enabled, onDatabases, onManageInstances, onRefresh,
-  showPostgresSetup, onManageComponents }: {
+  instanceTarget, onBackup }: {
   projectId: string;
   services: Project["services"];
   databases: Databases | null;
@@ -14,11 +13,17 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
   onDatabases: (view: Databases) => void;
   onManageInstances: () => void;
   onRefresh: () => void;
-  showPostgresSetup: boolean;
-  onManageComponents: () => void;
+  instanceTarget?: string;
+  onBackup: (selection: string) => void;
 }) {
   const { states, run } = useAction();
-  const [instanceId, setInstanceId] = useState("");
+  const [instanceId, setInstanceId] = useState(instanceTarget ?? "");
+  const [connectMode, setConnectMode] = useState<"managed" | "existing" | "sqlite" | "">(
+    instanceTarget ? "managed" : "",
+  );
+  useEffect(() => {
+    if (instanceTarget) { setInstanceId(instanceTarget); setConnectMode("managed"); }
+  }, [instanceTarget]);
   const [name, setName] = useState("");
   const [engine, setEngine] = useState("mysql");
   const [host, setHost] = useState("127.0.0.1");
@@ -35,6 +40,7 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
   const running = instances.filter((instance) => instance.state === "running");
   const instance = running.find((item) => item.id === instanceId);
   const disabled = !enabled || !databases || states.change?.pending || states.browse?.pending;
+  const path = file.trim();
   const remotePort = databasePort(port.trim());
 
   function action(operation: () => Promise<Databases>) {
@@ -53,11 +59,15 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
   return <div className="project-databases project-panel-grid">
     <section className="project-panel" aria-labelledby="project-connections-heading">
     <header className="project-panel-heading">
-      <h3 id="project-connections-heading">Connections</h3>
-      <button type="button" className="btn" onClick={onManageInstances}>Manage instances</button>
+      <h3 id="project-connections-heading">Connect a database</h3>
+      <button type="button" className="btn" id="manage-instances" onClick={onManageInstances}>Manage instances</button>
     </header>
     {!databases && <p className="hint">Connection details appear when database status is available.</p>}
-    {databases && bindings.length === 0 && !sqlite && <p className="empty">Create a database, attach an existing database, or choose a SQLite file below.</p>}
+    <div className="row" role="group" aria-label="Connection type">
+      <button type="button" className="btn" aria-pressed={connectMode === "managed"} onClick={() => setConnectMode("managed")}>Use a managed instance</button>
+      <button type="button" className="btn" aria-pressed={connectMode === "existing"} onClick={() => setConnectMode("existing")}>Attach an existing database</button>
+      <button type="button" className="btn" aria-pressed={connectMode === "sqlite"} onClick={() => setConnectMode("sqlite")}>Use SQLite</button>
+    </div>
     <ul className="slips">
       {bindings.map((row) => {
         const server = instances.find((item) => item.id === row.instanceId);
@@ -72,6 +82,8 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
           <div className="row">
             <button type="button" className="btn" disabled={disabled || !ready} aria-label={`Check ${row.connectionId}`}
               onClick={() => action(() => api.checkDatabase(projectId, row.connectionId))}>Check connection</button>
+            {!row.external && <button type="button" className="btn" disabled={disabled || !ready}
+              onClick={() => onBackup(`db:${row.connectionId}`)}>Back up</button>}
             {confirmDetach === row.connectionId ? <>
               <p className="hint database-stop-impact">Detach {row.connectionId} from this project? The database and account stay in place. Service mappings that use it will need a new connection.</p>
               <button type="button" className="btn" disabled={disabled} onClick={() => action(async () => {
@@ -91,12 +103,15 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
         <p className="hint mono">{sqlite.path}</p>
         <button type="button" className="btn" disabled={disabled}
           onClick={() => action(() => api.checkDatabase(projectId, null))}>Check SQLite file</button>
+        <button type="button" className="btn" disabled={disabled} onClick={() => onBackup("sqlite")}>Back up</button>
       </li>}
     </ul>
-    {showPostgresSetup && <PostgresSetup onManageComponents={onManageComponents} />}
-    <details>
-      <summary>Create database and user</summary>
-      {running.length === 0 && <p className="hint">Start a managed MySQL or PostgreSQL instance to create a database.</p>}
+    <section hidden={connectMode !== "managed"} aria-label="Create database and user">
+      <h4>Create database and user</h4>
+      {running.length === 0 && <div className="row">
+        <p className="hint">Start a managed MySQL or PostgreSQL instance to create a database.</p>
+        <button type="button" className="btn" onClick={onManageInstances}>Set up an instance</button>
+      </div>}
       <form onSubmit={(event) => {
         event.preventDefault();
         if (disabled || !instance) return;
@@ -124,9 +139,8 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
           <button type="submit" className="btn primary">Create database and user</button>
         </fieldset>
       </form>
-    </details>
-    <details>
-      <summary>Attach an existing database</summary>
+    </section>
+    <section hidden={connectMode !== "existing"} aria-label="Attach an existing database">
       <form onSubmit={(event) => {
         event.preventDefault();
         if (disabled || remotePort === null) return;
@@ -176,37 +190,39 @@ export function ProjectDatabases({ projectId, services, databases, enabled, onDa
           <button type="submit" className="btn primary" disabled={remotePort === null}>Attach database</button>
         </fieldset>
       </form>
-    </details>
-    <details>
-      <summary>Select a SQLite file</summary>
+    </section>
+    <section hidden={connectMode !== "sqlite"} aria-label="SQLite file">
       <form onSubmit={(event) => {
         event.preventDefault();
-        if (disabled || !file.trim()) return;
-        action(() => api.useSqlite(projectId, file.trim()));
+        if (disabled || !path) return;
+        action(() => api.useSqlite(projectId, path));
       }}>
         <fieldset className="database-fields" disabled={disabled}>
           <div className="field">
             <label htmlFor="project-sqlite-path">File inside this project</label>
             <input id="project-sqlite-path" className="input" value={file} placeholder="data/app.sqlite"
-              onChange={(event) => setFile(event.target.value)} required />
-            <p className="hint">Choose an existing SQLite file or enter a path to create an empty file.</p>
+              onChange={(event) => setFile(event.target.value)} aria-describedby="sqlite-path-help" required />
+            <p className="hint" id="sqlite-path-help">{path ? "A new path creates an empty file." : "Choose a SQLite file or enter a project-relative path."}</p>
           </div>
           <div className="row">
             <button type="button" className="btn" onClick={() => void run("browse", async () => {
               const selected = await api.pickSqliteFile();
               if (selected) setFile(selected);
             })}>Browse…</button>
-            <button type="submit" className="btn primary">Use SQLite file</button>
+            <button type="submit" className="btn primary" disabled={!path}>Use SQLite file</button>
           </div>
         </fieldset>
       </form>
-    </details>
+    </section>
     {states.change?.pending && <p className="hint" role="status">Updating project databases…</p>}
     {result && <p className="hint" role="status">{result}</p>}
     {states.change?.error && <p className="action-error" role="alert">{states.change.error}</p>}
     {states.browse?.error && <p className="action-error" role="alert">{states.browse.error}</p>}
     </section>
-    <ServiceDatabaseMappings projectId={projectId} services={services} databases={databases} enabled={enabled} />
+    <details open={bindings.length > 0 || Boolean(sqlite) ? true : undefined}>
+      <summary>Service environment</summary>
+      <ServiceDatabaseMappings projectId={projectId} services={services} databases={databases} enabled={enabled} />
+    </details>
   </div>;
 }
 

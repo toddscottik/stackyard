@@ -286,6 +286,7 @@ pub struct ServiceView {
     readiness: Option<stackyard_core::ReadinessSpec>,
     http_status: Option<u16>,
     endpoint: Option<EndpointView>,
+    runtime_blocker: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -344,6 +345,9 @@ pub struct OperationView {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskView {
+    project_id: Option<String>,
+    task_kind: Option<String>,
+    scope_id: Option<String>,
     id: String,
     label: String,
     state: String,
@@ -418,6 +422,7 @@ fn project_view(project: stackyard_core::ProjectView) -> ProjectView {
                 readiness_state: service.readiness_state,
                 readiness: service.readiness,
                 http_status: service.http_status,
+                runtime_blocker: service.runtime_blocker,
                 endpoint: service.endpoint.map(|e| EndpointView {
                     protocol: e.protocol,
                     requested_port: e.requested_port,
@@ -767,7 +772,13 @@ fn task(outcome: Outcome) -> Result<TaskView, String> {
             label,
             state,
             message,
+            project_id,
+            task_kind,
+            scope_id,
         } => Ok(TaskView {
+            project_id,
+            task_kind,
+            scope_id,
             id,
             label,
             state,
@@ -1767,6 +1778,7 @@ mod contract_tests {
                 selections: vec![],
             }],
             services: vec![stackyard_core::ServiceView {
+                runtime_blocker: None,
                 id: "web".into(),
                 runtime: "node".into(),
                 state: "running".into(),

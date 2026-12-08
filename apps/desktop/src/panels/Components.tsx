@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, errorText, formatProgress, type CatalogItem, type Installed, type PackageUse, type Project, type UpdateNotice } from "../api";
 import { useAction } from "../useAction";
 import type { ActivityController } from "./Activity";
@@ -33,7 +33,8 @@ type Props = {
   visible: boolean;
   engineId: number | null;
   activity: ActivityController;
-  onActivity: () => void;
+  onActivity: (id?: string) => void;
+  roleTarget?: string;
   onDataSettings: () => void;
   onRefresh: () => void;
 };
@@ -49,8 +50,8 @@ function useLabels(uses: PackageUse[], projects: Project[]) {
   });
 }
 
-function ExistingComponent({ desktop, packages, onRefresh }: Pick<Props, "desktop" | "packages" | "onRefresh">) {
-  const [role, setRole] = useState("python");
+function ExistingComponent({ desktop, packages, onRefresh, roleTarget }: Pick<Props, "desktop" | "packages" | "onRefresh" | "roleTarget">) {
+  const [role, setRole] = useState(roleTarget || "python");
   const [path, setPath] = useState("");
   const [version, setVersion] = useState("");
   const [result, setResult] = useState("");
@@ -66,6 +67,13 @@ function ExistingComponent({ desktop, packages, onRefresh }: Pick<Props, "deskto
     setResult("");
     setError("");
   }
+
+  useEffect(() => {
+    if (!roleTarget || !roles.some(([id]) => id === roleTarget)) return;
+    choose({ role: roleTarget, path: "" });
+    const frame = requestAnimationFrame(() => document.getElementById("existing-role")?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [roleTarget]);
 
   async function act(action: string, operation: () => Promise<void>) {
     if (busy) return;
@@ -150,10 +158,11 @@ function ExistingComponent({ desktop, packages, onRefresh }: Pick<Props, "deskto
   );
 }
 
-export function Components({ catalog, packages, desktop, inventoryReady, visible, engineId, projects, uses, activity, onActivity, onDataSettings, onRefresh }: Props) {
+export function Components({ catalog, packages, desktop, inventoryReady, visible, engineId, projects, uses, activity, onActivity, onDataSettings, onRefresh, roleTarget }: Props) {
   const { states, run } = useAction();
   const [confirmDefault, setConfirmDefault] = useState<string | null>(null);
   const [confirmRemoval, setConfirmRemoval] = useState<string | null>(null);
+  const [registrationOpen, setRegistrationOpen] = useState(false);
   const [inventoryResult, setInventoryResult] = useState("");
   const [notices, setNotices] = useState<UpdateNotice[] | null>(null);
   const installedIds = new Set(packages.map((item) => item.id));
@@ -167,6 +176,9 @@ export function Components({ catalog, packages, desktop, inventoryReady, visible
     const kind = updateKind(notice);
     return notice.kind !== "dependency" && kind !== "runtime" && kind !== "tool";
   });
+  useEffect(() => {
+    if (roleTarget) setRegistrationOpen(true);
+  }, [roleTarget]);
   const referencesReady = desktop && uses !== undefined;
 
   function installRow(item: CatalogItem, notice?: UpdateNotice) {
@@ -201,7 +213,7 @@ export function Components({ catalog, packages, desktop, inventoryReady, visible
               {notice ? "Install update" : "Install"}
             </button>
           )}
-          {entry && <button type="button" className="btn" onClick={onActivity}>View activity</button>}
+          {entry && <button type="button" className="btn" onClick={() => onActivity(entry.id)}>View activity</button>}
         </div>
         {installError && !pending && <p className="error" role="alert">{installError}</p>}
       </li>
@@ -210,12 +222,22 @@ export function Components({ catalog, packages, desktop, inventoryReady, visible
 
   return (
     <div className="pair component-layout">
-      <nav className="row component-shortcuts" aria-label="On this page">
-        <a href="#component-updates" className="btn">Component updates</a>
-        <a href="#memcached-heading" className="btn">Memcached</a>
-      </nav>
+
       <section className="pane" aria-labelledby="component-inventory">
-        <h2 id="component-inventory">Component inventory</h2>
+        <div className="projects-toolbar">
+          <h2 id="component-inventory">Component inventory</h2>
+          <div className="row">
+            <button type="button" className="btn primary" disabled={!desktop} aria-expanded={registrationOpen}
+              aria-controls="existing-registration" onClick={() => {
+                setRegistrationOpen((open) => !open);
+                if (!registrationOpen) requestAnimationFrame(() => document.getElementById("existing-role")?.focus());
+              }}>Add existing component</button>
+            <button type="button" className="btn" onClick={onDataSettings}>Package cleanup</button>
+          </div>
+        </div>
+        <div id="existing-registration" hidden={!registrationOpen}>
+          <ExistingComponent roleTarget={roleTarget} desktop={desktop} packages={packages} onRefresh={onRefresh} />
+        </div>
         {!desktop && <p className="empty">Connect to the engine to manage components.</p>}
         {inventoryReady && catalog.some((item) => !installedIds.has(item.id)) && <p className="hint">
           Installing a version from the catalog requires a download. Installed versions remain usable offline.
@@ -249,7 +271,10 @@ export function Components({ catalog, packages, desktop, inventoryReady, visible
                         <span><strong>{item.name}</strong> <span className="mono">{item.version}</span></span>
                         <span className="pill">{item.source === "existing" ? "Existing" : "Managed · installed"}</span>
                       </div>
-                      <p className="hint"><span className="mono">{item.target}</span></p>
+                      <p className="hint">{refs ? labels.length ? `Used by ${labels.length} selection${labels.length === 1 ? "" : "s"}` : "Unused" : "Usage unavailable"}</p>
+                      <details>
+                        <summary>Paths and references</summary>
+                        <p className="hint"><span className="mono">{item.target}</span></p>
                       <p className="hint">Location <span className="mono">{item.path || item.launch}</span></p>
                       {item.launch && item.launch !== item.path && (
                         <p className="hint">Launch file <span className="mono">{item.launch}</span></p>
@@ -260,7 +285,8 @@ export function Components({ catalog, packages, desktop, inventoryReady, visible
                           <ul className="component-references">{labels.map((label, index) => <li key={index}>{label}</li>)}</ul>
                         </>
                       ) : refs && <p className="hint">No recorded references.</p>}
-                      {protectedReason && <p className="hint">{protectedReason}</p>}
+                        {protectedReason && <p className="hint">{protectedReason}</p>}
+                      </details>
                       {roles.some(([id]) => id === item.name) && !currentDefault && (
                         <div className="row component-actions">
                           {confirmDefault === item.id && referencesReady ? (
@@ -327,13 +353,13 @@ export function Components({ catalog, packages, desktop, inventoryReady, visible
       <div className="component-sidebar">
         <section className="pane" aria-labelledby="component-updates">
           <h2 id="component-updates" tabIndex={-1}>Component updates</h2>
-          <p className="hint">Check the bundled catalog. Install a version alongside the current one, then select it for a scope in Dependencies.</p>
+          <p className="hint">Check the bundled catalog. Install a version alongside the current one, then select it for a scope under Manage packages.</p>
           <button type="button" className="btn" disabled={!desktop || checking?.pending} onClick={() => void run("updates", async () => {
             setNotices(null);
             setNotices(await api.updates());
           })}>{checking?.pending ? "Checking catalog…" : "Check updates"}</button>
           {checking?.error && <p className="error" role="alert">{checking.error}</p>}
-          {([["runtime", "Runtime updates"], ["tool", "Tool updates"]] as const).map(([kind, heading]) => {
+          {notices && ([["runtime", "Runtime updates"], ["tool", "Tool updates"]] as const).map(([kind, heading]) => {
             const updates = notices?.filter((notice) => updateKind(notice) === kind);
             return <section className="component-group" key={kind} aria-labelledby={`updates-${kind}`}>
               <h3 id={`updates-${kind}`}>{heading}</h3>
@@ -349,7 +375,7 @@ export function Components({ catalog, packages, desktop, inventoryReady, visible
               </ul>}
             </section>;
           })}
-          <p className="hint">Use a project’s Dependencies tab to update its packages, or PHP Stack to update its extensions.</p>
+          <p className="hint">Use Manage packages in a project to update its packages, or PHP Stack to update its extensions.</p>
           {!!otherNotices?.length && <details className="component-group">
             <summary>Other notices ({otherNotices.length})</summary>
             <ul className="slips">
@@ -357,16 +383,10 @@ export function Components({ catalog, packages, desktop, inventoryReady, visible
             </ul>
           </details>}
         </section>
-        <Memcached enabled={desktop} visible={visible} engineId={engineId} packages={packages} onRefresh={onRefresh} />
-        <ExistingComponent desktop={desktop} packages={packages} onRefresh={onRefresh} />
-        <section className="pane" aria-labelledby="component-cleanup">
-          <h2 id="component-cleanup">Package cleanup</h2>
-          <button type="button" className="btn" onClick={onDataSettings}>Review cleanup in Settings</button>
-        </section>
-        <section className="pane" aria-labelledby="component-external">
-          <h2 id="component-external">External connections</h2>
-          <p className="hint">Manage external database connections in the project’s Databases tab. Detaching there leaves the server running.</p>
-        </section>
+        <details className="pane">
+          <summary>Memcached</summary>
+          <Memcached enabled={desktop} visible={visible} engineId={engineId} packages={packages} onRefresh={onRefresh} />
+        </details>
       </div>
     </div>
   );
@@ -378,6 +398,6 @@ function Notice({ notice, name, installed = false }: { notice: UpdateNotice; nam
       <strong>{name ?? notice.subject}</strong>
       <span className="pill">{installed ? "Installed" : notice.kind === "news" && name ? "Compatibility notice" : notice.kind}</span>
     </div>
-    <p className="hint">{installed ? "Select this version in the project’s Dependencies tab." : notice.detail}</p>
+    <p className="hint">{installed ? "Select this version in the project’s Packages panel." : notice.detail}</p>
   </li>;
 }

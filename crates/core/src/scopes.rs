@@ -252,6 +252,15 @@ pub fn resolve_scope_tool(
         ));
     }
     let store = Store::open(data)?;
+    scope_package(&store, project, scope_id, role)
+}
+
+pub(crate) fn scope_package(
+    store: &Store,
+    project: &str,
+    scope_id: &str,
+    role: &str,
+) -> Result<Option<PackageRecord>> {
     let package = store
         .get_scope_selection(project, scope_id, role)?
         .or(store.get_selection(project, role)?)

@@ -185,9 +185,7 @@
   max-width: 360px;
 }
 
-.project-runtime-options > div,
-.dependency-controls .field,
-.dependency-controls select {
+.project-runtime-options > div {
   min-width: 0;
 }
 
@@ -211,30 +209,88 @@
   }
 }
 
-.dependency-controls .field,
-.dependency-actions .field {
-  margin-bottom: 14px;
+.project-action-menu {
+  position: relative;
 }
 
-.dependency-controls .field:last-child {
-  margin-bottom: 0;
+.project-action-menu > summary {
+  list-style: none;
+  cursor: pointer;
 }
 
-.dependency-actions {
-  margin-top: var(--gap);
+.project-action-menu > summary::-webkit-details-marker {
+  display: none;
 }
 
-.dependency-actions .field {
-  max-width: 360px;
+.project-action-popup {
+  position: absolute;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-end: 0;
+  z-index: 4;
+  width: max-content;
+  max-width: min(20rem, 85vw);
+  padding: 4px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  box-shadow: 0 6px 18px rgb(22 28 36 / 12%);
 }
 
-.dependency-actions .row {
-  margin-bottom: 12px;
+.project-action-item {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
 }
 
-.dependency-actions details {
-  border-top: 1px solid var(--rule);
-  padding-top: 12px;
+.project-action-item:hover:not(:disabled),
+.project-action-item:focus-visible {
+  background: var(--raised);
+}
+
+.project-action-item:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.project-action-popup .hint {
+  margin: 4px 10px 6px;
+  overflow-wrap: anywhere;
+}
+
+.project-removal-dialog {
+  box-sizing: border-box;
+  width: min(25rem, calc(100vw - 32px));
+  padding: 20px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+
+.project-removal-dialog::backdrop {
+  background: rgb(22 28 36 / 36%);
+}
+
+.project-removal-dialog h3 {
+  margin-top: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-removal-dialog .row {
+  justify-content: flex-end;
+}
+
+.project-action-status {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 @container projects (max-width: 720px) {

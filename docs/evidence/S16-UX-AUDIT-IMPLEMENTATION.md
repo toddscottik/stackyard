@@ -1,0 +1,36 @@
+# Desktop usability audit follow-up
+
+8 December 2026. Windows 10 x64 build 19045, Edge 158.0.4370.61, Node 24.13.0, pnpm 12.16.1 and Rust 1.99.1. The browser exercised the production bundle through a disposable profile and fixture Tauri responses.
+
+## Desktop workflow checks
+
+| Workflow | Evidence |
+| --- | --- |
+| New and imported projects | The populated and empty directory offer New project and Import project. Returning from review with Space kept the fields and moved focus to Project setup. A running generation stayed reachable from Projects while a new draft opened. Its background result offered Open project. The explicit open went to the generated dependency scope. The import draft survived the detour. The fixture recorded one generation invoke for each reviewed project. |
+| Recovery | A failed installer appeared in Dependencies with its output and retry action. Reloading with a legacy attempt and missing task history displayed “Project saved. Installation status unknown.” The browser recorded zero automatic installs on reload. |
+| Start and shortcuts | The missing runtime disabled Start without an invoke. Choosing the runtime enabled dependency actions. The PHP shortcut selected the PHP scope, logs opened on the second service, and Activity opened the chosen task while excluding an unrelated job. |
+| Drafts and action placement | The original Site draft survived tab changes. An external route edit showed a conflict and preserved the draft. The other project opened with an empty route. Updating the second dependency carried its package and scope. The project database screen put connection choices above Restore. A whitespace-only SQLite path disabled submission. The registration detour chose MySQL and returned through Database instances to the initiating project control. |
+| Settings | Saving an edited name and editor with one failed write recovered the name as confirmed, preserved the editor draft, and wrote only the remaining setting on retry. Editing again cleared Saved. |
+
+Run `pnpm --dir apps/desktop run build` and `pnpm --dir apps/desktop test`, then run `node apps/desktop/tests/usability-browser.mjs` from the repository root. Set `STACKYARD_BROWSER` to a Chromium browser executable if Edge is installed elsewhere. Screenshots in `.artifacts/desktop-usability/` cover the populated directory, review footer, dependency failure, restored installation status, database setup and registration at 1024 × 700, 1120 × 760 and 1440 × 900. The browser profile is disposable and removed on exit.
+
+## Rust and compatibility checks
+
+- `cargo fmt --all -- --check` and `git diff --check` passed. `cargo clippy --workspace --all-targets --offline -- -D warnings` passed.
+- `cargo test -p stackyard-core --offline --quiet` passed 113 unit tests and one integration test. The scope test demonstrated missing selection, valid inherited selection, and an unusable override. The Python starter tests now pass with the explicit project-local `.venv` used by the shipped Flask and FastAPI recipes. Existing implicit Python environments still resolve under the engine data directory.
+- `cargo test --workspace --offline --no-run` compiled the test suite, including a new native test that checks that a blocked restart preserves the live worker PID and endpoint. The active desktop held the binary in the default target open. The compile used the existing `.artifacts/CI-WINDOWS-TARGET` with incremental builds and debug symbols disabled.
+- The default target measured 23,130,893,165 bytes before and 21,971,305,135 bytes after. Ignored artifacts measured 7,941,524,789 and 7,945,533,068 bytes. The reused CI target within that directory measured 3,329,510,650 bytes before its compile and 3,333,259,055 bytes after. No project-specific Cargo target was found in the OS temp directory.
+
+## Projects and Packages layout follow-up
+
+**Manage packages** now opens a secondary page from the project header. A new project opens on Overview. The browser fixture confirms the Overview makes zero dependency overview requests and Back restores focus to Manage packages. The package table presents declarations, enables Update and Remove only for a selected eligible row, and keeps Install dependencies in its toolbar. The desktop List installed button was removed. The Add field and submit button align at 1024 × 700.
+
+More opens an anchored actions panel. The browser fixture checked that opening it leaves the Start button’s position and size unchanged and verified keyboard dismissal with Escape. The frontend build, four desktop tests, and extended browser walkthrough passed. Run the existing browser script with `STACKYARD_SCREENSHOT_DIR=.artifacts/desktop-packages` to capture the package table, add form and project actions at 1024 × 700.
+
+The project menu now presents removal as a plain command row. The same Windows Edge fixture verified that selecting it closes the menu and opens a separate confirmation focused on Cancel. Cancelling returns focus to More and sends zero removal requests. Confirming sends one request for the selected fixture project. Captures are in `.artifacts/desktop-project-menu/`.
+
+The package operation row now shares a text baseline with View activity. The browser check failed against the original layout and passed after the spacing and alignment fix. It compares rendered text positions to within one CSS pixel in failed and successful states at 1024 × 700. Build and frontend tests passed. The updated capture is in `.artifacts/desktop-package-alignment/`.
+
+## Acceptance still open
+
+Run the full workspace integration suite and native desktop checks on an isolated Windows runner while candidate execution is paused on this host. Run native macOS 14.5 arm64 separately. Browser fixtures do not exercise native pickers, real runtime and database processes, fresh-target restore, or assistive technology. The supervised minimum-size pilot and release gates are pending. [Audit](DESKTOP-USABILITY-AUDIT-2026-12-08.md) · [Windows candidate](S17-2-WINDOWS.md) · [macOS candidate](S17-2-CANDIDATE.md)

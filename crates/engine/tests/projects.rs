@@ -195,6 +195,47 @@ ready_timeout_secs = 5
 "#;
 
 #[tokio::test]
+async fn restart_with_a_missing_runtime_keeps_the_live_service() {
+    let engine = Engine::start();
+    engine.ready().await;
+    adopt(&engine.dir, "node").await;
+    let root = engine.dir.join("restart-runtime");
+    write_service(&root, "restart-runtime", SERVE);
+    import(&engine.dir, &root).await;
+    select(&engine.dir, "restart-runtime", "node").await;
+    start(&engine.dir, "restart-runtime").await;
+    let running = settled(&engine.dir, "restart-runtime").await;
+    let service = &running.services[0];
+    assert_eq!(service.state, "running");
+    let port = service.port.expect("fixture port");
+
+    // Model runtime drift without moving the executable held open by Windows.
+    let store = stackyard_core::Store::open(&engine.dir).expect("fixture store");
+    let mut missing = store.get_package("existing-node").unwrap().unwrap();
+    missing.id = "missing-node".into();
+    missing.launch = root.join("missing-runtime").display().to_string();
+    store.insert_package(&missing).expect("fixture package");
+    store
+        .select_scope_package("restart-runtime", &service.scope_id, "node", &missing.id)
+        .expect("fixture scope selection");
+    let error = roundtrip(
+        &engine.dir,
+        EngineCommand::RestartProject {
+            project_id: "restart-runtime".into(),
+        },
+    )
+    .await
+    .expect_err("missing runtime must block restart");
+    assert!(error
+        .to_string()
+        .contains("incompatible with scope role node"));
+    let after = settled(&engine.dir, "restart-runtime").await;
+    assert_eq!(after.services[0].pid, service.pid);
+    assert_eq!(after.services[0].state, "running");
+    assert!(http_body(port).contains("one"));
+}
+
+#[tokio::test]
 async fn two_projects_stop_independently_and_reload() {
     let engine = Engine::start();
     engine.ready().await;

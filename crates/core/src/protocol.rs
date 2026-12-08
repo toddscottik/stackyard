@@ -529,6 +529,12 @@ pub enum Outcome {
         label: String,
         state: String,
         message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task_kind: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope_id: Option<String>,
     },
     Front {
         state: String,

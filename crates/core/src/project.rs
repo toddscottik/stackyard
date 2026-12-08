@@ -23,6 +23,8 @@ pub struct ServiceView {
     pub readiness: Option<crate::ReadinessSpec>,
     pub http_status: Option<u16>,
     pub endpoint: Option<EndpointView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_blocker: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,6 +167,7 @@ pub fn list_project_views(data_dir: &Path) -> Result<Vec<ProjectView>> {
                     readiness: None,
                     http_status: None,
                     endpoint: None,
+                    runtime_blocker: None,
                 }],
             },
         });
@@ -508,6 +511,19 @@ fn view_one(store: &Store, project: &ProjectRecord) -> Result<ProjectView> {
                 service,
                 processes.iter().find(|row| row.service_id == service.id),
             );
+            view.runtime_blocker = match crate::scopes::scope_package(
+                store,
+                &project.id,
+                &service.scope_id,
+                service.runtime.as_str(),
+            ) {
+                Ok(Some(_)) => None,
+                Ok(None) => Some("No runtime is selected.".into()),
+                Err(Error::PackageNotFound { .. } | Error::InvalidMessage(_)) => {
+                    Some("The selected runtime is unavailable or incompatible.".into())
+                }
+                Err(error) => return Err(error),
+            };
             if let Some(observation) = store.get_service_observation(&project.id, &service.id)? {
                 view.readiness_state = observation.readiness_state;
                 view.http_status = observation.http_status;
@@ -635,6 +651,7 @@ fn service_view(service: &ServiceSpec, row: Option<&ProcessRecord>) -> ServiceVi
         None
     };
     ServiceView {
+        runtime_blocker: None,
         id: service.id.clone(),
         runtime: service.runtime.as_str().into(),
         state: row.map_or("stopped", |row| row.state.as_str()).into(),
@@ -872,6 +889,72 @@ command = ["node", "server.js"]
         assert!(view.manager_detail.contains("default"));
         let again = import_project(&data, &root).expect("reimport");
         assert_eq!(again.id, view.id);
+        let _ = fs::remove_dir_all(&data);
+    }
+    #[test]
+    fn project_view_reports_missing_and_unusable_runtime_selections() {
+        let data = temp_dir();
+        let root = data.join("service");
+        fs::create_dir(&root).expect("project");
+        fs::write(
+            root.join("stackyard.toml"),
+            r#"schema = 1
+name = "runtime-check"
+[[service]]
+id = "web"
+runtime = "node"
+command = ["node", "server.js"]
+"#,
+        )
+        .expect("manifest");
+        let project = import_project(&data, &root).expect("register");
+        assert_eq!(
+            project.services[0].runtime_blocker.as_deref(),
+            Some("No runtime is selected.")
+        );
+        let store = Store::open(&data).expect("store");
+        let path = root.join("test-runtime");
+        let package = |id: &str, path: &Path| PackageRecord {
+            id: id.into(),
+            kind: "runtime".into(),
+            name: "node".into(),
+            version: "fixture".into(),
+            target: crate::current_target().into(),
+            source: "existing".into(),
+            path: root.display().to_string(),
+            launch: path.display().to_string(),
+            digest: None,
+            removable: false,
+        };
+        fs::write(&path, "existence check only").expect("runtime marker");
+        store
+            .insert_package(&package("recorded", &path))
+            .expect("record");
+        store
+            .select_package(DEFAULT_PROJECT, "node", "recorded")
+            .expect("inherit");
+        assert!(project_view(&data, &project.id).unwrap().services[0]
+            .runtime_blocker
+            .is_none());
+
+        store
+            .insert_package(&package("missing", &root.join("missing")))
+            .expect("record missing");
+        store
+            .select_scope_package(
+                &project.id,
+                &project.services[0].scope_id,
+                "node",
+                "missing",
+            )
+            .expect("scope override");
+        assert_eq!(
+            project_view(&data, &project.id).unwrap().services[0]
+                .runtime_blocker
+                .as_deref(),
+            Some("The selected runtime is unavailable or incompatible.")
+        );
+        drop(store);
         let _ = fs::remove_dir_all(&data);
     }
 }

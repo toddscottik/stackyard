@@ -53,7 +53,7 @@ mod tests {
             })
             .unwrap();
 
-        let (id, _) = tasks.start("fixture task".into(), project_id);
+        let (id, _) = tasks.start("fixture task".into(), project_id, "dependency", None);
         let assert_busy = || {
             assert!(matches!(
                 forget_project(&store, &tasks, &supervisor, project_id),

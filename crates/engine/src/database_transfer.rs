@@ -37,6 +37,8 @@ impl Databases {
             tasks,
             project,
             format!("Database {action} · {project}"),
+            "database_transfer",
+            None,
             move |cancel, _| match transfer {
                 DatabaseTransfer::Backup {
                     connection_id,

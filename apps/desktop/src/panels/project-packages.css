@@ -1,0 +1,162 @@
+.project-packages {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  max-width: 70rem;
+}
+
+.packages-heading h2 {
+  width: fit-content;
+  margin: 0;
+  font-size: var(--fs-title);
+  line-height: 1.25;
+}
+
+.packages-heading p,
+.packages-source p {
+  margin: 4px 0 0;
+}
+
+.project-packages > .hint {
+  margin: 0;
+}
+
+.packages-heading p,
+.packages-source {
+  color: var(--muted);
+}
+
+.packages-context,
+.packages-toolbar,
+.packages-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.packages-context,
+.packages-add {
+  align-items: end;
+}
+
+.packages-context .field,
+.packages-add .field {
+  width: min(100%, 17rem);
+}
+
+.packages-context .field .input,
+.packages-add .field .input {
+  width: 100%;
+}
+
+.packages-source {
+  flex: 1 1 15rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.packages-options {
+  border-block-start: 1px solid var(--rule);
+  padding-block-start: 12px;
+}
+
+.packages-tools {
+  max-width: 42rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 12px;
+  padding-block: 12px 0;
+}
+
+.packages-tools .field {
+  min-width: 0;
+}
+
+.packages-toolbar {
+  align-items: start;
+  justify-content: space-between;
+}
+
+.packages-add {
+  padding: 12px;
+  background: var(--ground);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+}
+
+.packages-table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+}
+
+.packages-table caption {
+  padding-block-end: 8px;
+  color: var(--text);
+  font-weight: 600;
+  text-align: start;
+}
+
+.packages-table .package-requirement { width: 30%; }
+.packages-table .package-group { width: 25%; }
+
+.packages-table :is(th, td) {
+  padding: 10px 12px;
+  text-align: start;
+  border-block-end: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.packages-table thead {
+  border-block-start: 1px solid var(--border);
+}
+
+.packages-table thead th {
+  font-size: var(--fs-small);
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.packages-table tbody th {
+  padding: 0;
+  font-weight: 500;
+}
+
+.packages-table tr.selected {
+  background: var(--raised);
+}
+
+.package-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  min-height: 38px;
+  cursor: pointer;
+}
+
+.package-choice input {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+.packages-task {
+  border-block-start: 1px solid var(--rule);
+  padding-block-start: 8px;
+}
+
+.packages-task > .row {
+  align-items: baseline;
+  margin: 0;
+}
+
+.packages-task [role="status"] {
+  margin: 0;
+}
+
+@container projects (max-width: 480px) {
+  .packages-table :is(th, td),
+  .package-choice {
+    padding-inline: 8px;
+  }
+}

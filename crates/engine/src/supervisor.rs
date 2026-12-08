@@ -215,6 +215,15 @@ impl Supervisor {
 
     pub fn restart(self: &Arc<Self>, project_id: &str) -> Result<ProjectView> {
         stackyard_core::project_actions::require_unprivileged()?;
+        let (_, manifest) = load_project_manifest(&self.data_dir, project_id)?;
+        for service in &manifest.services {
+            let _ = stackyard_core::scopes::resolve_scope_runtime(
+                &self.data_dir,
+                project_id,
+                &service.scope_id,
+                service.runtime,
+            )?;
+        }
         self.stop(project_id)?;
         self.start(project_id)
     }

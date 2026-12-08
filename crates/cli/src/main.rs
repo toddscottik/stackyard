@@ -1157,6 +1157,7 @@ fn print_outcome(outcome: &Outcome) {
             label,
             state,
             message,
+            ..
         } => {
             println!("task: {id}");
             println!("label: {label}");

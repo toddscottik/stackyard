@@ -91,14 +91,20 @@ function GeneralSettings({
   const [background, setBackground] = useState(false);
   const [saved, setSaved] = useState(false);
   const settings = resource.value;
-  const editable = desktop && settings !== undefined && !resource.loading && !states.save?.pending;
+  const preserveDraft = useRef(false);
+  const draft = { name, editor: editor.trim() || "code", background };
+  const changed = Boolean(settings && (draft.name !== settings.name || draft.editor !== settings.editor || draft.background !== settings.background));
+  const editable = desktop && settings !== undefined && !resource.loading && !resource.error && !states.save?.pending;
 
   useEffect(() => {
     if (!settings) return;
+    if (preserveDraft.current) { preserveDraft.current = false; return; }
     setName(settings.name);
     setEditor(settings.editor);
     setBackground(settings.background);
   }, [settings]);
+
+  useEffect(() => { if (changed) setSaved(false); }, [changed]);
 
   return (
     <>
@@ -110,16 +116,27 @@ function GeneralSettings({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (!editable) return;
+          if (!editable || !changed || !settings) return;
           setSaved(false);
-          const next = { name, editor: editor.trim() || "code", background };
           void run("save", async () => {
-            await Promise.all([
-              api.putSetting("display_name", next.name),
-              api.putSetting("editor_command", next.editor),
-              api.putSetting("background_mode", next.background ? "on" : "off"),
-            ]);
-            resource.update(() => next);
+            const writes = [
+              draft.name !== settings.name && api.putSetting("display_name", draft.name),
+              draft.editor !== settings.editor && api.putSetting("editor_command", draft.editor),
+              draft.background !== settings.background && api.putSetting("background_mode", draft.background ? "on" : "off"),
+            ].filter((write) => write !== false);
+            const results = await Promise.allSettled(writes);
+            const failure = results.find((result) => result.status === "rejected");
+            if (failure?.status === "rejected") {
+              try {
+                const confirmed = await loadSettings();
+                preserveDraft.current = true;
+                resource.update(() => confirmed);
+              } catch {
+                // Keep the last confirmed settings and the draft available for retry.
+              }
+              throw failure.reason;
+            }
+            resource.update(() => draft);
             setSaved(true);
           });
         }}
@@ -167,10 +184,10 @@ function GeneralSettings({
           </div>
         </div>
         <div className="row">
-          <button type="submit" className="btn primary" disabled={!editable}>
+          <button type="submit" className="btn primary" disabled={!editable || !changed}>
             Save
           </button>
-          {saved ? <span className="hint" role="status">Saved</span> : null}
+          {saved && !changed ? <span className="hint" role="status">Saved</span> : null}
           {states.save?.error ? <span className="action-error" role="alert">Could not save all settings. {states.save.error} Use Save to retry.</span> : null}
         </div>
       </form>

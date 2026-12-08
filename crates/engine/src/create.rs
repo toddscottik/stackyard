@@ -23,6 +23,8 @@ pub fn start(
     let (id, cancel) = tasks.start(
         format!("create project {}", plan.request.name),
         plan.project_id(),
+        "create",
+        None,
     );
     let worker_id = id.clone();
     let data_dir = data_dir.to_path_buf();

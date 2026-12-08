@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 7 December 2026 after the Windows 10 Stage 17.2 candidate run.
+Updated 8 December 2026 after the desktop usability audit follow-up.
 
 ## Completed preparation
 
@@ -34,7 +34,7 @@ Updated 7 December 2026 after the Windows 10 Stage 17.2 candidate run.
 | 13: Unify components, dependencies and PHP extensions | Implemented through 13.4. Windows 13.1–13.3 desktop checks passed. Stage 13.4 browser workflows and native Mac Memcached CLI/engine checks passed. | Open 13.4 in the native desktop on Windows and macOS. Mac PHP, extension and managed Memcached catalog checks are pending. |
 | 14: Complete project database workflows | Implemented through 14.4. Native macOS PostgreSQL and SQLite checks include fresh-target restore and preservation of current data. | Stage 15.1 project Site workflow. Native MySQL and integrated desktop acceptance remain open. |
 | 15: Complete sites, HTTPS and desktop settings | Implemented through 15.4. Native macOS verified routing, scoped runtime environments, reviewed package cleanup and redacted report saves. | Native PHP, Windows and OS/browser trust remain open. |
-| 16: Desktop usability and failure recovery | Implemented through 16.4. Chrome exercised activity, creation and configuration recovery across navigation, reconnect and relaunch. Native macOS verified creation recovery across an engine restart. | Stage 17.1 integrated acceptance matrix. Native webview, dialog and assistive-technology checks remain open. |
+| 16: Desktop usability and failure recovery | Audit follow-up implemented. Edge fixture coverage passed for project creation, contextual return, runtime action availability, draft recovery and form feedback. | Run the isolated Windows and macOS native regressions and supervised pilot. [Audit follow-up evidence](evidence/S16-UX-AUDIT-IMPLEMENTATION.md) |
 | 17: Accept the integrated app on Windows and macOS | 17.2 partial. Both targets have fresh starter and schema-11 upgrade/reopen evidence. Windows candidate execution on the current host is paused after 360 blocked engine launches. | Review the detections and rerun affected startup cases in an isolated Windows runner. Finish the remaining platform gates. [Windows results](evidence/S17-2-WINDOWS.md) and [macOS results](evidence/S17-2-CANDIDATE.md). |
 | 18: public release | Deferred; depends on 17 | Signing/notarization, distribution, updater, clean-machine release checks and license decisions |
 

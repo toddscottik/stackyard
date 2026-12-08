@@ -37,7 +37,7 @@ export function SettingsAbout({ native, status }: { native: boolean; status: Sta
     <Diagnostics enabled={connected} native={native} />
     <details className="settings-card">
       <summary>Keyboard shortcuts</summary>
-      <p>Use <kbd>{shortcutModifier}+Shift+1</kbd> through <kbd>{shortcutModifier}+Shift+6</kbd> to switch sections in menu order.
+      <p>Use <kbd>{shortcutModifier}+Shift+1</kbd> through <kbd>{shortcutModifier}+Shift+5</kbd> to switch sections in menu order.
         Use <kbd>{shortcutModifier}+,</kbd> to open Settings.</p>
       <p>Use the Left and Right Arrow keys to switch tabs. Home and End move to the first and last tab.</p>
     </details>
