@@ -43,6 +43,8 @@ User instructions take precedence over repository guidance. For implementation s
 - Record the actual OS, architecture, artifact versions, commands, and results. Source metadata, successful compilation, and mocks do not prove runtime support. Missing Mac checks stay pending.
 - Exercise failure paths relevant to the task: occupied ports, interrupted downloads, process exit, invalid config, and persistent data as applicable.
 - Once source exists, use the repository's documented lint/format/type/build/test commands. Add and document these in Stage 1 rather than claiming nonexistent commands pass.
+- Use disposable state for live process tests and wait for an observable milestone before asserting lifecycle behavior. Keep the fixture in sync with any changed executable arguments and exercise the real command path from cold state.
+- Before integrating changes on `main`, verify the proposed commit with the Windows and macOS GitHub Actions jobs on a review branch or pull request. Local `cargo test-ci` runs the same Cargo suite.
 - Finish with changed files, demonstrated behavior, validation, limitations, and the next task. The coordinator updates shared status/queue; workers return a handoff.
 
 ## Git and collaboration
@@ -57,4 +59,4 @@ User instructions take precedence over repository guidance. For implementation s
 
 Repository inspection: `git status --short --branch`, `git diff --check`, `git diff --stat`.
 
-Canonical checks are `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`. Stage 0 verification scripts remain the package probes. The desktop UI build is `pnpm --dir apps/desktop run build`.
+Canonical checks are `cargo test-ci` and `cargo clippy --workspace --all-targets -- -D warnings`. Stage 0 verification scripts remain the package probes. The desktop UI build is `pnpm --dir apps/desktop run build`.

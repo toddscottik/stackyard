@@ -25,4 +25,4 @@ jobs:
         run: ./.github/scripts/test-windows.ps1
       - name: Test the workspace
         if: runner.os != 'Windows'
-        run: cargo test --workspace
+        run: cargo test-ci

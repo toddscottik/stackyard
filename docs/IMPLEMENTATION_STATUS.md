@@ -415,3 +415,23 @@ probe verified forwarding of arguments, both output streams, and a
 nonzero Cargo exit code. The final verification branch passed both the
 Windows and macOS matrix jobs at commit dd5c305.
 [Hosted Windows result](https://github.com/toddscottik/stackyard/actions/runs/48028102334/job/147345804849)
+
+## CI suite parity — 9 December 2026
+
+The hosted Windows dependency cancellation test failed with `unknown fixture
+command -I`. Windows 10 Pro build 19045 x64 reproduced the same error with
+Rust 1.99.1. The Python fixture accepts isolated module invocations. The
+integration test now waits for the pip process to signal readiness before
+cancelling and checks that the operation leaves no install marker.
+
+Windows CI, macOS CI, and local development use `cargo test-ci` for the
+locked workspace suite. Repository guidance asks for both hosted jobs to
+pass on the proposed commit before integration. The local offline suite
+passed 189 tests, the cancellation case passed 12 of 12 runs with up to
+three in parallel, and strict Clippy and Rust formatting passed. The
+reused CI target grew from 3.10 to 3.24 GiB. The normal target stayed at
+22.01 GiB and the project fixtures cleaned up their disposable profiles.
+On verification commit 28006db, GitHub Actions passed 189 tests on
+Windows and 188 on macOS, including dependency cancellation on both.
+[Passing workflow](https://github.com/toddscottik/stackyard/actions/runs/48243876794)
+[Hosted failure](https://github.com/toddscottik/stackyard/actions/runs/48175559297/job/147864515898)

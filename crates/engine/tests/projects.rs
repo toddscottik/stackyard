@@ -534,20 +534,7 @@ async fn dependency_cancel_and_failure_are_reported() {
     engine.ready().await;
     adopt(&engine.dir, "python").await;
     let root = engine.dir.join("deps");
-    write_service(
-        &root,
-        "deps-proj",
-        r#"
-schema = 1
-name = "ignored"
-manager = "pip"
-[[service]]
-id = "web"
-runtime = "python"
-command = ["python", "serve"]
-"#,
-    );
-    // write_service already wrote schema and name; replace it with the manager form.
+    fs::create_dir(&root).expect("project dir");
     fs::write(
         root.join("stackyard.toml"),
         r#"
@@ -578,7 +565,18 @@ ready_timeout_secs = 5
     let Outcome::Task { id, .. } = started else {
         panic!("task");
     };
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The dependency task also creates the virtual environment before launching pip.
+    let task_timeout = Duration::from_secs(15);
+    let deadline = tokio::time::Instant::now() + task_timeout;
+    let marker = root.join("pip-started");
+    while !fs::metadata(&marker).is_ok_and(|entry| entry.len() > 0) {
+        let (state, message) = dependency_status(&engine.dir, &id).await;
+        assert!(
+            state == "running" && tokio::time::Instant::now() < deadline,
+            "pip did not start before cancellation: {state}: {message}"
+        );
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
     roundtrip(
         &engine.dir,
         EngineCommand::DepCancel {
@@ -587,21 +585,12 @@ ready_timeout_secs = 5
     )
     .await
     .expect("cancel");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    let deadline = tokio::time::Instant::now() + task_timeout;
     loop {
-        let status = roundtrip(
-            &engine.dir,
-            EngineCommand::DepStatus {
-                operation_id: id.clone(),
-            },
-        )
-        .await
-        .expect("status");
-        let Outcome::Task { state, message, .. } = status else {
-            panic!("status");
-        };
+        let (state, message) = dependency_status(&engine.dir, &id).await;
         if state == "cancelled" {
-            assert!(message.contains("cancelled") || message.is_empty() || state == "cancelled");
+            assert_eq!(message, "cancelled");
+            assert!(!root.join("pip-installed").exists());
             break;
         }
         if state != "running" || tokio::time::Instant::now() > deadline {
@@ -624,19 +613,9 @@ ready_timeout_secs = 5
     let Outcome::Task { id, .. } = failed else {
         panic!("task");
     };
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    let deadline = tokio::time::Instant::now() + task_timeout;
     loop {
-        let status = roundtrip(
-            &engine.dir,
-            EngineCommand::DepStatus {
-                operation_id: id.clone(),
-            },
-        )
-        .await
-        .expect("status");
-        let Outcome::Task { state, message, .. } = status else {
-            panic!("status");
-        };
+        let (state, message) = dependency_status(&engine.dir, &id).await;
         if state == "failed" {
             assert!(message.contains("pip failed: no distribution"), "{message}");
             assert!(message.contains("partial"), "{message}");
@@ -989,23 +968,28 @@ ready_timeout_secs = 8
     }
 }
 
+async fn dependency_status(dir: &Path, id: &str) -> (String, String) {
+    let status = roundtrip(
+        dir,
+        EngineCommand::DepStatus {
+            operation_id: id.to_owned(),
+        },
+    )
+    .await
+    .expect("dependency task status");
+    let Outcome::Task { state, message, .. } = status else {
+        panic!("expected dependency task {id}, got {status:?}");
+    };
+    (state, message)
+}
+
 async fn wait_task(dir: &Path, started: Outcome) -> String {
     let Outcome::Task { id, .. } = started else {
         panic!("expected task, got {started:?}");
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
     loop {
-        let status = roundtrip(
-            dir,
-            EngineCommand::DepStatus {
-                operation_id: id.clone(),
-            },
-        )
-        .await
-        .expect("task");
-        let Outcome::Task { state, message, .. } = status else {
-            panic!("task");
-        };
+        let (state, message) = dependency_status(dir, &id).await;
         if state == "succeeded" {
             return message;
         }

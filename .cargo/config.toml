@@ -1,0 +1,2 @@
+[alias]
+test-ci = ["test", "--locked", "--workspace", "--no-fail-fast"]

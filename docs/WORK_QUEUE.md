@@ -149,3 +149,8 @@ The hosted Windows workflow runs the workspace as a temporary standard user.
 The project lifecycle suite and both junction tests passed as part of the 183
 hosted Windows tests.
 [Windows CI verification](IMPLEMENTATION_STATUS.md#windows-ci-standard-user-session--8-december-2026)
+
+The dependency fixture now supports isolated Python provisioning and waits
+for actual pip startup before testing cancellation. `cargo test-ci` is the
+shared local and hosted workspace check. Both hosted jobs passed on 28006db.
+[CI suite parity](IMPLEMENTATION_STATUS.md#ci-suite-parity--9-december-2026)

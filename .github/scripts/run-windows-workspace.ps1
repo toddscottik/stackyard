@@ -26,8 +26,8 @@ try {
     $env:TEMP = Join-Path $state 'temp'
     $env:TMP = $env:TEMP
 
-    Add-Content -LiteralPath $log -Value 'Running cargo test --locked --workspace --no-fail-fast.'
-    & $settings.Cargo test --locked --workspace --no-fail-fast 2>&1 | ForEach-Object {
+    Add-Content -LiteralPath $log -Value 'Running cargo test-ci.'
+    & $settings.Cargo test-ci 2>&1 | ForEach-Object {
         Add-Content -LiteralPath $log -Value $_.ToString()
     }
     $testExit = $LASTEXITCODE
