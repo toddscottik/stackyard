@@ -48,10 +48,12 @@ In **Settings → Data**, open or copy the engine’s data and log paths and rev
 
 `stackyard status` connects to the engine and starts it in the background when needed. Use `stackyard serve` to run a foreground engine for a state directory that has no running engine.
 
+Run `cargo test-ci` from a standard-user shell on Windows or from your regular account on macOS. It runs the locked workspace suite and reports failures across every test target. Verify both jobs on a review branch or pull request before integrating changes on `main`.
+
 Development commands, from the repository root:
 
 ```text
-cargo test --workspace
+cargo test-ci
 cargo run -p stackyard-cli -- status
 cargo run -p stackyard-cli -- serve
 cargo run -p stackyard-cli -- stop

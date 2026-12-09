@@ -9,6 +9,10 @@ use std::time::Duration;
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
+    let args = match args.as_slice() {
+        [flag, option, ..] if flag == "-I" && matches!(option.as_str(), "-m" | "-c") => &args[1..],
+        args => args,
+    };
     match args.first().map(String::as_str) {
         Some("-v") => println!("v1.0.0"),
         Some("-c") => println!("3.12.0"),
@@ -17,8 +21,8 @@ fn main() {
         Some("serve-child") => serve(true),
         Some("worker") => worker(),
         Some("tcp") => raw_tcp(),
-        Some("status") => exact_status(&args),
-        Some("delayed-crash") => delayed_crash(&args),
+        Some("status") => exact_status(args),
+        Some("delayed-crash") => delayed_crash(args),
         Some("fail") => {
             eprintln!("startup failed: missing table");
             std::process::exit(1);
@@ -26,7 +30,7 @@ fn main() {
         Some("crash") => crash(),
         Some("sleep") => thread::sleep(Duration::from_secs(120)),
         Some("echo") => println!("service-ok"),
-        Some("-m") => python_module(&args),
+        Some("-m") => python_module(args),
         Some(other) => {
             eprintln!("unknown fixture command {other}");
             std::process::exit(2);
@@ -137,7 +141,7 @@ fn crash() {
 
 fn python_module(args: &[String]) {
     if args.get(1).map(String::as_str) == Some("venv") {
-        let dest = PathBuf::from(args.get(2).map(String::as_str).unwrap_or("."));
+        let dest = PathBuf::from(args.get(2).expect("venv destination"));
         let bin = if cfg!(windows) {
             dest.join("Scripts")
         } else {
@@ -166,6 +170,7 @@ fn python_module(args: &[String]) {
             return;
         }
         if PathBuf::from("pip-slow").is_file() {
+            fs::write("pip-started", b"started").expect("pip startup marker");
             thread::sleep(Duration::from_secs(30));
         }
         if PathBuf::from("pip-fail").is_file() {
